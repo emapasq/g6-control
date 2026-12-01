@@ -27,10 +27,23 @@
         <button class="btn nav" data-action="patch.previous" aria-label="Previous patch" title="Previous patch (←)">◀</button>
         <div class="patch-info">
           <div class="slot" id="slot">—</div>
-          <div class="patch-name" id="patch-name">—</div>
+          <div class="patch-name-row">
+            <div class="patch-name" id="patch-name">—</div>
+            <button class="btn ghost small patch-edit" data-action="patchEditor.open" title="Edit the chain and save the patch to a slot">✎ Edit</button>
+          </div>
         </div>
         <button class="btn nav" data-action="patch.next" aria-label="Next patch" title="Next patch (→)">▶</button>
       </div>
+
+      <div class="chain-panel">
+        <div class="chain" id="chain" role="group" aria-label="Effect chain: click an effect to switch it on or off"></div>
+        <div class="chain-foot">
+          <span class="muted" id="chain-status">Effect chain not read yet</span>
+          <button class="btn ghost small" data-action="chain.refresh" title="Read the effect chain from the G6">Refresh</button>
+        </div>
+      </div>
+
+      <div class="fx-editor" id="fx-editor" hidden></div>
 
       <form class="row" id="patch-go">
         <select id="patch-select" aria-label="Choose a patch">
@@ -152,6 +165,44 @@
       </div>
     </section>
   </main>
+
+  <dialog class="patch-editor" id="patch-editor" aria-labelledby="pe-title">
+    <div class="pe-head">
+      <h2 id="pe-title">Edit patch</h2>
+      <span class="muted" id="pe-source"></span>
+      <button class="btn ghost small" data-action="patchEditor.close">Close</button>
+    </div>
+    <div class="pe-row">
+      <label for="pe-name">Name</label>
+      <input id="pe-name" maxlength="10" autocomplete="off" spellcheck="false">
+      <span class="pe-usage" id="pe-usage"></span>
+    </div>
+    <div class="chain pe-chain" id="pe-chain" aria-label="Draft chain: drag a box to move it"></div>
+    <p class="muted" id="pe-hint">Drag a box to move it · click it to replace it · ✕ removes it · + adds an effect at the end.
+      Effects already in the patch keep their values; new ones start switched on, with the G6 defaults: tune them live
+      after saving.</p>
+    <div class="banner" id="pe-error" hidden></div>
+    <div class="banner notice" id="pe-notice" hidden></div>
+    <div class="pe-picker" id="pe-picker" hidden>
+      <div class="pe-picker-head"><span id="pe-picker-title"></span>
+        <button class="btn ghost small" id="pe-picker-close">Cancel</button></div>
+      <div class="pe-categories" id="pe-categories"></div>
+      <div class="pe-effects" id="pe-effects"></div>
+    </div>
+    <div class="pe-save">
+      <label for="pe-slot">Save to slot</label>
+      <input type="number" id="pe-slot" min="1" max="240">
+      <span class="muted" id="pe-slot-info"></span>
+      <label class="looper-confirm pe-overwrite">
+        <input type="checkbox" id="pe-overwrite">
+        If the slot holds a patch, overwrite it (a backup .zptc of it is downloaded first)
+      </label>
+      <div class="row">
+        <button class="btn start" id="pe-save-btn">Save to slot</button>
+        <button class="btn ghost" data-action="patchEditor.download" title="Download the draft as a .zptc file for Guitar Lab">Download .zptc</button>
+      </div>
+    </div>
+  </dialog>
 
   <details class="log">
     <summary>MIDI log</summary>

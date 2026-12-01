@@ -1,7 +1,9 @@
 // DOM binding: controls call named actions, the page renders from the store.
 
 import { toHex } from './midi.js';
-import { EMPTY_PATCH_NAME, RHYTHM_PATTERNS } from './g6-protocol.js';
+import { EMPTY_PATCH_NAME, RHYTHM_PATTERNS, isValidSlot } from './g6-protocol.js';
+import { CATEGORY_LABELS, effectCategory } from './effect-chain.js';
+import * as D from './patch-draft.js';
 
 const MAX_LOG_LINES = 200;
 const SLIDER_DEBOUNCE_MS = 200;
@@ -105,12 +107,19 @@ export function bindUi({ actions, store, midi }) {
 
   // Re-read the rhythm state when the page comes back to the foreground
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && store.get().connection === 'connected') run('rhythm.refresh');
+    if (document.visibilityState !== 'visible' || store.get().connection !== 'connected') return;
+    run('rhythm.refresh');
+    const editing = store.get().editor;
+    if (editing) run('effect.openEditor', editing.block); // also reads the chain
+    else run('chain.refresh');
   });
 
-  // Keyboard shortcuts (ignored while typing in a field)
+  bindPatchEditor({ actions, store, run });
+
+  // Keyboard shortcuts (ignored while typing in a field or while the patch editor is open)
   document.addEventListener('keydown', (event) => {
     if (event.target.closest('input, select, textarea') || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (store.get().patchDraft) return;
     const step = event.shiftKey ? 5 : 1;
     const keyActions = {
       ArrowLeft: ['patch.previous'],
@@ -156,7 +165,7 @@ export function bindUi({ actions, store, midi }) {
     $('btn-connect').hidden = connected || state.connection === 'busy';
     $('btn-connect').disabled = state.connection === 'connecting';
 
-    for (const el of document.querySelectorAll('main button, main input, main select')) el.disabled = !connected;
+    for (const el of document.querySelectorAll('main button:not(.fx):not(.fx-edit):not(.fx-editor button), main input:not(.fx-slider), main select')) el.disabled = !connected;
 
     showBanner($('error'), state.error);
     showBanner($('notice'), state.notice);
@@ -164,6 +173,8 @@ export function bindUi({ actions, store, midi }) {
     // Patch
     $('slot').textContent = state.slot ?? '—';
     $('patch-name').textContent = state.patchName ?? '—';
+    renderChain(state);
+    renderEditor(state, run);
 
     const listKey = JSON.stringify(state.patchList);
     if (listKey !== renderedListKey) {
@@ -199,6 +210,374 @@ export function bindUi({ actions, store, midi }) {
   }
 
   store.subscribe(render);
+}
+
+let renderedChainKey = null;
+
+/** Effect boxes: 5 positions per row, large effects span two; colours follow the effect category (style.css). */
+function renderChain(state) {
+  const $ = (id) => document.getElementById(id);
+  const connected = state.connection === 'connected';
+  const pending = state.chainPending;
+  const editing = state.editor?.block ?? null;
+  const key = JSON.stringify([state.chain, pending, connected, editing]);
+  if (key === renderedChainKey) return;
+  renderedChainKey = key;
+
+  $('chain-status').textContent = !state.chain
+    ? 'Effect chain not read yet'
+    : pending !== null
+      ? 'Waiting for the G6…'
+      : 'Click an effect to switch it on/off, ✎ to edit it · live changes, the patch is not saved';
+  $('chain').replaceChildren(
+    ...(state.chain ?? []).map((unit) => {
+      const cell = document.createElement('div');
+      cell.className = 'fx-cell';
+      cell.style.gridColumn = `span ${unit.span}`;
+      cell.dataset.category = unit.category;
+      if (editing === unit.block) cell.classList.add('editing');
+      const box = document.createElement('button');
+      box.type = 'button';
+      box.className = 'fx';
+      box.dataset.category = unit.category;
+      box.dataset.on = String(unit.on);
+      box.disabled = !connected || unit.empty || pending !== null;
+      if (pending === unit.block) box.classList.add('pending');
+      const led = document.createElement('span');
+      led.className = 'fx-led';
+      led.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.className = 'fx-name';
+      name.textContent = unit.empty ? '—' : unit.name;
+      box.append(led, name);
+      if (unit.empty) {
+        box.title = `Block ${unit.block + 1}: empty`;
+        box.setAttribute('aria-label', box.title);
+      } else {
+        const category = CATEGORY_LABELS[unit.category] ?? CATEGORY_LABELS.unknown;
+        box.dataset.action = 'effect.toggle';
+        box.dataset.arg = String(unit.block);
+        box.setAttribute('aria-pressed', String(unit.on));
+        box.title = `${unit.name} (${category}) · ${unit.on ? 'on' : 'off'}: click to switch ${unit.on ? 'off' : 'on'}`;
+      }
+      cell.append(box);
+      if (!unit.empty) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'fx-edit';
+        edit.textContent = '✎';
+        edit.dataset.action = editing === unit.block ? 'effect.closeEditor' : 'effect.openEditor';
+        edit.dataset.arg = String(unit.block);
+        edit.disabled = !connected || pending !== null;
+        edit.title = editing === unit.block ? `Close the parameters of ${unit.name}` : `Edit the parameters of ${unit.name}`;
+        edit.setAttribute('aria-label', edit.title);
+        cell.append(edit);
+      }
+      return cell;
+    }),
+  );
+}
+
+let renderedEditorKey = null;
+
+/** Parameters of the effect being edited: one slider per parameter, raw values, sent when the slider is released. */
+function renderEditor(state, run) {
+  const $ = (id) => document.getElementById(id);
+  const panel = $('fx-editor');
+  const { editor, editorPending: pending, effectListProgress: progress } = state;
+  const connected = state.connection === 'connected';
+  const key = JSON.stringify([editor, pending, progress, connected]);
+  if (key === renderedEditorKey) return;
+  renderedEditorKey = key;
+
+  if (progress !== null) {
+    panel.hidden = false;
+    panel.dataset.category = '';
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = `Reading the effect list from the G6 (PC Mode, once)… ${progress} effects`;
+    panel.replaceChildren(p);
+    return;
+  }
+  panel.hidden = !editor;
+  if (!editor) {
+    panel.replaceChildren();
+    return;
+  }
+  panel.dataset.category = editor.category;
+
+  const head = document.createElement('div');
+  head.className = 'fx-editor-head';
+  const title = document.createElement('div');
+  title.className = 'fx-editor-title';
+  title.textContent = `${editor.name} · ${CATEGORY_LABELS[editor.category] ?? CATEGORY_LABELS.unknown}`;
+  const close = document.createElement('button');
+  close.className = 'btn ghost small';
+  close.textContent = 'Close';
+  close.dataset.action = 'effect.closeEditor';
+  head.append(title, close);
+
+  const rows = editor.params.map((entry) => {
+    const row = document.createElement('div');
+    row.className = 'fx-param';
+    const label = document.createElement('label');
+    label.textContent = entry.label;
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'fx-slider';
+    slider.min = '0';
+    slider.max = String(entry.max ?? 0);
+    slider.step = '1';
+    slider.value = String(entry.raw ?? 0);
+    slider.id = `fx-param-${entry.param}`;
+    label.htmlFor = slider.id;
+    slider.disabled = !connected || !entry.editable || pending !== null;
+    const value = document.createElement('output');
+    value.className = 'fx-value';
+    value.textContent = pending === entry.param ? '…' : entry.text || '—';
+    value.title = entry.editable ? `raw ${entry.raw} of 0-${entry.max}` : 'Range unknown: read-only';
+    slider.addEventListener('input', () => {
+      value.textContent = `→ ${slider.value}`;
+    });
+    // One setter when the slider is released (or per arrow key), never while dragging
+    slider.addEventListener('change', () => {
+      slider.blur();
+      run('effect.setParam', editor.block, entry.param, Number(slider.value));
+    });
+    row.append(label, slider, value);
+    return row;
+  });
+
+  const foot = document.createElement('div');
+  foot.className = 'fx-editor-foot';
+  const note = document.createElement('span');
+  note.className = 'muted';
+  note.textContent = editor.problem ?? 'Raw values: the G6 display text is shown after each change. Live change, the patch is not saved.';
+  const reload = document.createElement('button');
+  reload.className = 'btn ghost small';
+  reload.textContent = 'Re-read effect list';
+  reload.title = 'Read the parameter ranges from the G6 again (PC Mode for a few seconds)';
+  reload.dataset.action = 'effect.reloadEffectList';
+  reload.disabled = !connected || pending !== null;
+  close.disabled = pending !== null;
+  foot.append(note, reload);
+
+  if (!rows.length) {
+    const none = document.createElement('p');
+    none.className = 'muted';
+    none.textContent = 'No parameters shown for this effect.';
+    rows.push(none);
+  }
+  panel.replaceChildren(head, ...rows, foot);
+}
+
+// ---------- patch editor (dialog) ----------
+
+const PICKER_CATEGORIES = ['dynamics', 'filter', 'drive', 'amp', 'cabinet', 'modulation', 'sfx', 'delay', 'reverb', 'pedal', 'loop'];
+
+function bindPatchEditor({ actions, store, run }) {
+  const $ = (id) => document.getElementById(id);
+  const dialog = $('patch-editor');
+  let picker = null; // { mode: 'add' | 'replace', uid, category }
+  let renderedKey = null;
+  let dragged = null;
+
+  const closePicker = () => {
+    picker = null;
+    render(store.get(), true);
+  };
+  $('pe-picker-close').addEventListener('click', closePicker);
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault(); // Esc: close through the action, so the state stays in sync
+    run('patchEditor.close');
+  });
+  $('pe-name').addEventListener('change', (event) => run('patchEditor.rename', event.target.value));
+  $('pe-slot').addEventListener('input', () => render(store.get(), true));
+  $('pe-save-btn').addEventListener('click', () => {
+    const confirmed = $('pe-overwrite').checked;
+    $('pe-overwrite').checked = false;
+    run('patchEditor.save', Number($('pe-slot').value), confirmed);
+  });
+
+  function suggestSlot(state) {
+    const list = state.patchList;
+    const free = Object.keys(list).map(Number).filter((slot) => list[slot] === EMPTY_PATCH_NAME).sort((a, b) => a - b);
+    return free[0] ?? '';
+  }
+
+  function render(state, force = false) {
+    const draft = state.patchDraft;
+    if (!draft) {
+      picker = null;
+      if (dialog.open) dialog.close();
+      renderedKey = null;
+      return;
+    }
+    const busy = state.connection !== 'connected';
+    const key = JSON.stringify([draft, picker, busy, state.patchSaving, state.patchList, state.error, state.notice]);
+    if (!force && key === renderedKey && dialog.open) return;
+    renderedKey = key;
+    if (!dialog.open) {
+      $('pe-slot').value = suggestSlot(state);
+      $('pe-overwrite').checked = false;
+      dialog.showModal();
+    }
+
+    // The page banners are behind the modal dialog: show them here too
+    showBanner($('pe-error'), state.error);
+    showBanner($('pe-notice'), state.notice);
+    $('pe-source').textContent = draft.source?.slot ? `from slot ${draft.source.slot} · "${draft.source.name}"` : '';
+    if (document.activeElement !== $('pe-name')) $('pe-name').value = draft.name;
+    const { positions, load } = D.usage(draft);
+    $('pe-usage').textContent = `Positions ${positions}/${D.MAX_POSITIONS} · Processor ${load === null ? '?' : `${load}%`}`;
+    $('pe-usage').classList.toggle('over', positions > D.MAX_POSITIONS || (load ?? 0) > D.MAX_LOAD);
+
+    // Draft chain
+    const cells = draft.units.map((unit) => {
+      const info = D.effectInfo(unit.id);
+      const category = info?.ir ? 'cabinet' : effectCategory(unit.id);
+      const cell = document.createElement('div');
+      cell.className = 'pe-cell';
+      cell.style.gridColumn = `span ${unit.span}`;
+      cell.dataset.category = category;
+      cell.draggable = true;
+      if (picker?.mode === 'replace' && picker.uid === unit.uid) cell.classList.add('selected');
+      const on = (unit.edtb[0] & 1) === 1;
+      cell.classList.toggle('off', !on);
+      const name = document.createElement('span');
+      name.className = 'pe-name';
+      name.textContent = info?.name ?? `0x${unit.id.toString(16)}`;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'pe-remove';
+      remove.textContent = '✕';
+      remove.title = `Remove ${name.textContent}`;
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        picker = null;
+        run('patchEditor.remove', unit.uid);
+      });
+      cell.append(name, remove);
+      cell.title = `${name.textContent}: drag to move, click to replace`;
+      cell.addEventListener('click', () => {
+        picker = { mode: 'replace', uid: unit.uid, category: picker?.category ?? category };
+        render(store.get(), true);
+      });
+      cell.addEventListener('dragstart', (event) => {
+        dragged = unit.uid;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(unit.uid));
+        cell.classList.add('dragging');
+      });
+      cell.addEventListener('dragend', () => {
+        dragged = null;
+        cell.classList.remove('dragging');
+      });
+      cell.addEventListener('dragover', (event) => {
+        if (dragged !== null && dragged !== unit.uid) {
+          event.preventDefault();
+          cell.classList.add('drop');
+        }
+      });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drop'));
+      cell.addEventListener('drop', (event) => {
+        event.preventDefault();
+        cell.classList.remove('drop');
+        if (dragged === null || dragged === unit.uid) return;
+        // Dropped on a box: it takes that box's place (after it when moving right, before it when moving left)
+        const order = draft.units.map((u) => u.uid);
+        const from = order.indexOf(dragged);
+        const to = order.indexOf(unit.uid);
+        const before = from < to ? order[to + 1] ?? null : unit.uid;
+        run('patchEditor.move', dragged, before);
+      });
+      return cell;
+    });
+    if (positions < D.MAX_POSITIONS) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'pe-add';
+      add.textContent = '+';
+      add.title = 'Add an effect at the end (or drop a box here to move it to the end)';
+      add.classList.toggle('selected', picker?.mode === 'add');
+      add.addEventListener('click', () => {
+        picker = { mode: 'add', uid: null, category: picker?.category ?? 'drive' };
+        render(store.get(), true);
+      });
+      add.addEventListener('dragover', (event) => {
+        if (dragged !== null) event.preventDefault();
+      });
+      add.addEventListener('drop', (event) => {
+        event.preventDefault();
+        if (dragged !== null) run('patchEditor.move', dragged, null);
+      });
+      cells.push(add);
+    }
+    $('pe-chain').replaceChildren(...cells);
+
+    // Effect picker: category, then effect; what does not fit is disabled with the reason
+    $('pe-picker').hidden = !picker;
+    if (picker) {
+      const target = picker.mode === 'replace' ? draft.units.find((u) => u.uid === picker.uid) : null;
+      $('pe-picker-title').textContent = target
+        ? `Replace ${D.effectInfo(target.id)?.name ?? 'effect'} with:`
+        : 'Add at the end:';
+      $('pe-categories').replaceChildren(
+        ...PICKER_CATEGORIES.map((category) => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'pe-chip';
+          chip.dataset.category = category;
+          chip.classList.toggle('active', picker.category === category);
+          chip.textContent = CATEGORY_LABELS[category];
+          chip.addEventListener('click', () => {
+            picker = { ...picker, category };
+            render(store.get(), true);
+          });
+          return chip;
+        }),
+      );
+      $('pe-effects').replaceChildren(
+        ...D.pickableEffects()
+          .filter((e) => e.category === picker.category)
+          .map((effect) => {
+            const check = D.canPlace(draft, effect.id, actions.effectList, target?.uid ?? null);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'pe-effect';
+            button.dataset.category = effect.category;
+            button.disabled = busy || !check.ok;
+            button.textContent = effect.name;
+            const meta = document.createElement('small');
+            meta.textContent = `${effect.load}%${effect.blocks === 2 ? ' · 2 pos' : ''}`;
+            button.append(meta);
+            button.title = check.ok ? `${effect.name}: ${effect.load}% of the processor` : `${effect.name}: ${check.reason}`;
+            button.addEventListener('click', () => {
+              const mode = picker;
+              picker = null;
+              if (mode.mode === 'replace') run('patchEditor.replace', mode.uid, effect.id);
+              else run('patchEditor.add', effect.id, null);
+            });
+            return button;
+          }),
+      );
+    }
+
+    // Save
+    const slot = Number($('pe-slot').value);
+    const known = state.patchList[slot];
+    $('pe-slot-info').textContent = !isValidSlot(slot)
+      ? 'Choose a slot (1-240)'
+      : known === undefined
+        ? 'Not in the loaded patch list: it is read before writing'
+        : known === EMPTY_PATCH_NAME
+          ? 'Free slot'
+          : `Holds "${known}"`;
+    $('pe-save-btn').disabled = busy || state.patchSaving !== null || !isValidSlot(slot) || draft.units.length === 0;
+    $('pe-save-btn').textContent = state.patchSaving !== null ? `Writing slot ${state.patchSaving}…` : 'Save to slot';
+  }
+
+  store.subscribe((state) => render(state));
 }
 
 const formatGb = (bytes) => `${(bytes / 1e9).toFixed(2)} GB`;

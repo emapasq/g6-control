@@ -61,6 +61,39 @@ export function unpack7(bytes) {
   return out;
 }
 
+/** Zoom 7-bit packing (inverse of unpack7): groups of 7 bytes after a byte holding their high bits. */
+export function pack7(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i += 7) {
+    const group = bytes.slice(i, i + 7);
+    let high = 0;
+    group.forEach((x, j) => {
+      if (x & 0x80) high |= 1 << (6 - j);
+    });
+    out.push(high, ...group.map((x) => x & 0x7f));
+  }
+  return out;
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+/** Standard CRC-32 (as zlib.crc32). */
+export function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const x of bytes) c = CRC_TABLE[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** Patch CRC: crc32 ^ 0xFFFFFFFF as 5 × 7 bits, least significant first. */
+export function crc5(bytes) {
+  const crc = (crc32(bytes) ^ 0xffffffff) >>> 0;
+  return [0, 1, 2, 3, 4].map((k) => Math.floor(crc / 2 ** (7 * k)) & 0x7f);
+}
+
 /** Patch name stored in a PTCF block (bytes 26-35, ASCII). */
 export function ptcfName(ptcf) {
   return String.fromCharCode(...ptcf.slice(26, 36))
@@ -115,6 +148,14 @@ export const MSG = Object.freeze({
   // (empty Looper) or overdub (while playing). Send only through the gated flow (load, confirmation, one shot).
   looperPlay: [0x64, 0x20, 0x00, 0x5c, 0x00, 0x01, 0, 0, 0, 0],
   looperStop: [0x64, 0x20, 0x00, 0x5c, 0x01, 0x01, 0, 0, 0, 0],
+  // On/off of the block selected with selectBlockMsg(): press, then release (like the on/off button in Guitar Lab).
+  writeBegin: [0x56],
+  writeEnd: [0x57],
+  toggleEffectPress: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x01, 0, 0, 0, 0],
+  toggleEffectRelease: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x00, 0, 0, 0, 0],
+  // Effect list, PC Mode only: start (stateful), then one 64 05 per record until 64 07.
+  effectsListStart: [0x64, 0x04],
+  effectsListNext: [0x64, 0x05],
 });
 
 export const WAV_LIST_MAX_RECORDS = 50; // per request
@@ -229,6 +270,194 @@ export function setRhythmParamMsg(name, value) {
   return [0x64, 0x20, 0x00, SYSTEM_BLOCK, RHYTHM_PARAMS[name].param, ...val5(value)];
 }
 
+// ---------- effect chain of the active patch (live, outside PC Mode) ----------
+// Display read 64 02 00 08 00, block selection 64 20 00 64 01 BB and the toggle press/release on block 5A are listed
+// as verified in COMMANDS.md. The on/off of a chain block is never sent as parameter 0 (64 20 00 BB 00 …): that is
+// the device's notification form and it froze the G6.
+
+export const BLOCK_MIN = 0;
+export const BLOCK_MAX = 8;
+export const AMP_SECOND_HALF_ID = 0x00000001; // second chain entry of a two-block effect
+
+export const isValidBlock = (block) => Number.isInteger(block) && block >= BLOCK_MIN && block <= BLOCK_MAX;
+
+/** Display read for the whole chain: 64 02 FIRST LAST 00 (the app only reads blocks 0-8 at once). */
+export const displayRequestMsg = () => [0x64, 0x02, BLOCK_MIN, BLOCK_MAX, 0x00];
+
+/** Select the block the toggle acts on: 64 20 00 64 01 BB 00 00 00 00. */
+export function selectBlockMsg(block) {
+  if (!isValidBlock(block)) throw new RangeError(`Block out of range: ${block}`);
+  return [0x64, 0x20, 0x00, SYSTEM_BLOCK, 0x01, block, 0, 0, 0, 0];
+}
+
+export const isDisplayReply = (b) => b.length >= 2 && b[0] === 0x64 && b[1] === 0x01;
+
+/**
+ * 64 01 + 14-byte entries (block, parameter, type 0 = value / 1 = label, 00, 10 ASCII chars).
+ * Returns { block: { param: { label, value } } }. Parameter 0 is on/off ('1' = on), parameter 1 the effect name.
+ */
+export function parseDisplay(b) {
+  const blocks = {};
+  const data = b.slice(2);
+  for (let k = 0; k + 14 <= data.length; k += 14) {
+    const [block, param, kind] = [data[k], data[k + 1], data[k + 2]];
+    const raw = data.slice(k + 4, k + 14);
+    const nul = raw.indexOf(0);
+    const text = String.fromCharCode(...(nul === -1 ? raw : raw.slice(0, nul))).trimEnd();
+    blocks[block] ??= {};
+    blocks[block][param] ??= {};
+    blocks[block][param][kind === 1 ? 'label' : 'value'] = text;
+  }
+  return blocks;
+}
+
+/** Effect id of each chain entry of a PTCF block: count at 0x0C, uint32 LE ids from 0x24. Entry k = block k. */
+export function ptcfEffectIds(ptcf) {
+  const u32 = (offset) => (ptcf[offset] | (ptcf[offset + 1] << 8) | (ptcf[offset + 2] << 16) | (ptcf[offset + 3] << 24)) >>> 0;
+  const magic = String.fromCharCode(...ptcf.slice(0, 4));
+  const n = ptcf.length >= 16 ? u32(12) : -1;
+  if (magic !== 'PTCF' || n < 0 || n > BLOCK_MAX + 1 || ptcf.length < 0x24 + 4 * n) {
+    throw new Error('Invalid effect list in the patch');
+  }
+  return Array.from({ length: n }, (_, k) => u32(0x24 + 4 * k));
+}
+
+/** Effect ids from the reply to requestActivePatch, or null when the dump cannot be read. */
+export function parseActivePatchEffectIds(b) {
+  try {
+    return ptcfEffectIds(unpack7(b.slice(5, -5)));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * On/off change of a chain block, 64 20 0x BB 00 <val5> with BB 0-8:
+ * 01 = confirmation of a toggle (value = new state), 00 = switched on the device (value is always 1: re-read).
+ * Returns { block, confirmed, on } (on is null for a notification), or null.
+ */
+export function parseEffectOnOff(b) {
+  if (!b || b.length < 10 || b[0] !== 0x64 || b[1] !== 0x20 || b[2] > 1 || !isValidBlock(b[3]) || b[4] !== 0x00) {
+    return null;
+  }
+  const confirmed = b[2] === 0x01;
+  return { block: b[3], confirmed, on: confirmed ? b[5] === 1 : null };
+}
+
+// ---------- effect parameters (live) and the effect list (PC Mode) ----------
+// Parameter setter 64 20 00 BB PP <val5> (PP >= 2) with confirmation 64 20 01 BB PP <val5>, and the effect list
+// 64 04 / 64 05 → 64 06 records → 64 07, are listed as verified in COMMANDS.md. Values are raw: the maximum of each
+// parameter comes from the effect list read from the device. An amp's page 2 is set on its first block, param + 4.
+
+export const EFFECT_PARAM_MIN = 2; // 0 = on/off (never sent as a parameter), 1 = effect type
+export const EFFECT_PARAM_MAX = 31;
+export const AMP_PAGE2_OFFSET = 4;
+
+export function effectParamMsg(block, param, value) {
+  if (!isValidBlock(block)) throw new RangeError(`Block out of range: ${block}`);
+  if (!Number.isInteger(param) || param < EFFECT_PARAM_MIN || param > EFFECT_PARAM_MAX) {
+    throw new RangeError(`Parameter out of range: ${param}`);
+  }
+  if (!Number.isInteger(value) || value < 0 || value >= 2 ** 28) throw new RangeError(`Invalid value: ${value}`);
+  return [0x64, 0x20, 0x00, block, param, ...val5(value)];
+}
+
+/** 64 20 01 BB PP <val5>: confirmation of a parameter change → { block, param, value }, or null. */
+export function parseEffectParamConfirmation(b) {
+  if (!b || b.length < 10 || b[0] !== 0x64 || b[1] !== 0x20 || b[2] !== 0x01 || !isValidBlock(b[3])) return null;
+  if (b[4] < EFFECT_PARAM_MIN || b[4] > EFFECT_PARAM_MAX) return null;
+  return { block: b[3], param: b[4], value: decode7(b.slice(5, 10)) };
+}
+
+const isFrameOf = (frame, command) => {
+  const b = bodyOf(frame);
+  return b !== null && b.length >= 2 && b[0] === 0x64 && b[1] === command;
+};
+export const isEffectRecordFrame = (frame) => isFrameOf(frame, 0x06) && frame.length >= 38;
+export const isEffectsEndFrame = (frame) => isFrameOf(frame, 0x07);
+
+/**
+ * 64 06 (offsets on the full frame): module file at 6-18, parameter count N at 36, then N-1 records of 11 bytes
+ * from 37 (parameter 0, then 2..N-1). Each record starts with max and default, 2 × 7 bits each.
+ * Returns { file, params: { n: { max, default } } } for n >= 2.
+ */
+export function parseEffectRecord(frame) {
+  if (!isEffectRecordFrame(frame)) throw new Error('Invalid effect record frame');
+  const raw = frame.slice(6, 19);
+  const nul = raw.indexOf(0);
+  const file = String.fromCharCode(...(nul === -1 ? raw : raw.slice(0, nul)));
+  const n = frame[36];
+  if (n < 2 || frame.length !== 27 + 11 * n) throw new Error(`Effect record ${file}: unexpected length`);
+  const params = {};
+  for (let i = 1; i < n - 1; i++) {
+    const r = frame.slice(37 + 11 * i, 37 + 11 * (i + 1));
+    params[i + 1] = { max: decode7(r.slice(0, 2)), default: decode7(r.slice(2, 4)) };
+  }
+  return { file, params };
+}
+
+/**
+ * Raw parameter values of a chain entry, from its EDTB entry (24 bytes, one little-endian 192-bit integer): bit 0
+ * on/off, bits 1-29 effect id, then the parameters in order (protocol parameter 2 first): the first five take 12 bits
+ * each, the next ones 8 bits. Returns { param: value } for the protocol parameters 2..lastParam.
+ */
+export function ptcfParamValues(ptcf, block, lastParam) {
+  const tag = ptcf.findIndex((_, k) => ptcf[k] === 0x45 && String.fromCharCode(...ptcf.slice(k, k + 4)) === 'EDTB');
+  if (tag < 0) throw new Error('No EDTB block in the patch');
+  const start = tag + 8 + 24 * block;
+  if (start + 24 > ptcf.length) throw new Error(`No EDTB entry for block ${block}`);
+  let bits = 0n;
+  ptcf.slice(start, start + 24).forEach((x, k) => (bits |= BigInt(x) << BigInt(8 * k)));
+  const values = {};
+  let offset = 30;
+  for (let param = EFFECT_PARAM_MIN; param <= lastParam && offset < 192; param++) {
+    const width = param - 1 <= 5 ? 12 : 8;
+    values[param] = Number((bits >> BigInt(offset)) & ((1n << BigInt(width)) - 1n));
+    offset += width;
+  }
+  return values;
+}
+
+/** PTCF block of the reply to requestActivePatch, or null. */
+export function parseActivePatchPtcf(b) {
+  const data = unpack7(b.slice(5, -5));
+  const length = (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
+  if (String.fromCharCode(...data.slice(0, 4)) !== 'PTCF' || length < 8 || length > data.length) return null;
+  return data.slice(0, length);
+}
+
+// ---------- stored patch write (PC Mode) ----------
+// 56 → OK, 45 00 00 BB 00 PP 00 28 06 <packed 808 bytes> <CRC> → OK, 57 → OK: listed as verified in COMMANDS.md.
+// It overwrites the slot: the app reads the slot first, keeps a backup and reads the slot back after writing.
+
+export const PATCH_SIZE = 808;
+const PACKED_PATCH_SIZE = 924;
+
+/** PTCF block of a .zptc file, checked: magic, length field equal to the size, at most 808 bytes. */
+export function checkPtcf(ptcf) {
+  const length = (ptcf[4] | (ptcf[5] << 8) | (ptcf[6] << 16) | (ptcf[7] << 24)) >>> 0;
+  if (String.fromCharCode(...ptcf.slice(0, 4)) !== 'PTCF') throw new Error('Not a PTCF patch (.zptc)');
+  if (length !== ptcf.length || length > PATCH_SIZE) throw new Error('Invalid PTCF length');
+}
+
+export function writeStoredPatchMsg(slot, ptcf) {
+  if (!isValidSlot(slot)) throw new RangeError(`Slot out of range: ${slot}`);
+  checkPtcf(ptcf);
+  const buffer = [...ptcf, ...Array(PATCH_SIZE - ptcf.length).fill(0)];
+  const { bank, pos } = slotToBankPos(slot);
+  return [0x45, 0, 0, bank, 0, pos, 0, PATCH_SIZE & 0x7f, PATCH_SIZE >> 7, ...pack7(buffer), ...crc5(buffer)];
+}
+
+/** PTCF block of a stored patch read (45 00 00 BB 00 PP 00 28 06 <packed> <CRC>), trimmed to its length. */
+export function parseStoredPatch(b) {
+  const data = unpack7(b.slice(9, -5));
+  const length = (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
+  if (String.fromCharCode(...data.slice(0, 4)) !== 'PTCF' || length < 8 || length > data.length) {
+    throw new Error('Patch dump without a valid PTCF block');
+  }
+  return data.slice(0, length);
+}
+
 export function readStoredPatchMsg(slot) {
   if (!isValidSlot(slot)) throw new RangeError(`Slot out of range: ${slot}`);
   const { bank, pos } = slotToBankPos(slot);
@@ -264,7 +493,30 @@ const FIXED_MESSAGES = [
   MSG.requestWavCount,
   MSG.looperPlay,
   MSG.looperStop,
+  MSG.toggleEffectPress,
+  MSG.toggleEffectRelease,
+  MSG.effectsListStart,
+  MSG.writeBegin,
+  MSG.writeEnd,
+  MSG.effectsListNext,
+  displayRequestMsg(),
 ];
+
+function isStoredPatchWrite(b) {
+  return b.length === 9 + PACKED_PATCH_SIZE + 5 && b[0] === 0x45 && b[1] === 0 && b[2] === 0 && b[3] < 60 &&
+    b[4] === 0 && b[5] < 4 && b[6] === 0 && b[7] === (PATCH_SIZE & 0x7f) && b[8] === PATCH_SIZE >> 7 &&
+    b.every((x) => x < 0x80);
+}
+
+function isEffectParamSetter(b) {
+  return b.length === 10 && b[0] === 0x64 && b[1] === 0x20 && b[2] === 0x00 && isValidBlock(b[3]) &&
+    b[4] >= EFFECT_PARAM_MIN && b[4] <= EFFECT_PARAM_MAX && b.slice(5).every((x) => x < 0x80);
+}
+
+function isSelectBlock(b) {
+  return b.length === 10 && sameBytes(b.slice(0, 5), [0x64, 0x20, 0x00, SYSTEM_BLOCK, 0x01]) && isValidBlock(b[5]) &&
+    b.slice(6).every((x) => x === 0);
+}
 
 function isWavListRequest(b) {
   if (b.length !== 6 || b[0] !== 0x64 || b[1] !== 0x37 || b.slice(2).some((x) => x > 0x7f)) return false;
@@ -325,6 +577,9 @@ export function assertSafeToSend(body) {
     FIXED_MESSAGES.some((m) => sameBytes(body, m)) ||
     isRhythmSetter(body) ||
     isStoredPatchRead(body) ||
+    isSelectBlock(body) ||
+    isStoredPatchWrite(body) ||
+    isEffectParamSetter(body) ||
     isWavListRequest(body) ||
     isWavLoadRequest(body) ||
     isStopModeSetter(body) ||

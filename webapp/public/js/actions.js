@@ -4,12 +4,18 @@
 
 import * as P from './g6-protocol.js';
 import { G6Midi, sleep } from './midi.js';
+import { buildChain, buildEditor } from './effect-chain.js';
+import * as D from './patch-draft.js';
 
 const PATCH_LIST_KEY = 'g6.patchList';
 const WAV_LOAD_UNCERTAIN_KEY = 'g6.wavLoadUncertain';
 const LOOPER_KEY = 'g6.looper';
+const EFFECT_LIST_KEY = 'g6.effectList'; // ranges of the effect modules installed on the G6
+const EFFECT_LIST_MAX_RECORDS = 1000;
 const LOOPER_LISTEN_MS = 1000; // Looper notifications after play/stop (nothing is waited for)
 const CONFIRM_TIMEOUT_MS = 1000;
+const TOGGLE_CONFIRM_TIMEOUT_MS = 1500;
+const TOGGLE_PRESS_MS = 50; // between press and release, as a button would
 const WAV_LOAD_TIMEOUT_MS = 10000; // the device copies the file before answering
 const WAV_LOAD_LINGER_MS = 1500; // late notifications after the reply
 
@@ -19,9 +25,15 @@ export class G6Actions {
     this.store = store;
     this.wantConnected = false;
     this.inPcMode = false;
+    this.activeEffectIds = null; // effect ids of the active patch, from the last 64 13 dump
+    this.activePtcf = null; // the active patch itself (live values, verified on the device)
+    this.lastDisplay = null; // last display read (64 02), parsed
     this.wavLoadTimeoutMs = WAV_LOAD_TIMEOUT_MS;
     this.wavLoadLingerMs = WAV_LOAD_LINGER_MS;
     this.looperListenMs = LOOPER_LISTEN_MS;
+    this.saveFile = () => {
+      throw new Error('Downloads are not available here.');
+    }; // set by the page: (fileName, bytes) => void
 
     this.registry = {
       connect: () => this.connect(),
@@ -30,6 +42,25 @@ export class G6Actions {
       'patch.next': () => this.#queued(() => this.#step(+1)),
       'patch.previous': () => this.#queued(() => this.#step(-1)),
       'patch.loadList': () => this.#queued(() => this.#loadPatchList()),
+      'chain.refresh': () => this.#queued(() => this.#readChain()),
+      // Live change, like the on/off button in Guitar Lab: the patch is not saved.
+      'effect.toggle': (block) => this.#queued(() => this.#toggleEffect(block)),
+      'effect.openEditor': (block) => this.#queued(() => this.#openEditor(block)),
+      'effect.closeEditor': async () => this.store.set({ editor: null }),
+      // Live change of one parameter, sent once: the patch is not saved.
+      'effect.setParam': (block, param, value) => this.#queued(() => this.#setParam(block, param, value)),
+      'effect.reloadEffectList': () => this.#queued(() => this.#reloadEffectList()),
+      // Patch editor: a draft of the active patch, changed in the page only, then written to a slot.
+      'patchEditor.open': () => this.#queued(() => this.#openPatchEditor()),
+      'patchEditor.close': async () => this.store.set({ patchDraft: null }),
+      'patchEditor.move': async (uid, beforeUid) => this.#editDraft((d) => D.moveUnit(d, uid, beforeUid ?? null)),
+      'patchEditor.remove': async (uid) => this.#editDraft((d) => D.removeUnit(d, uid)),
+      'patchEditor.add': async (id, beforeUid) => this.#editDraft((d) => D.addUnit(d, id, this.effectList, beforeUid ?? null)),
+      'patchEditor.replace': async (uid, id) => this.#editDraft((d) => D.replaceUnit(d, uid, id, this.effectList)),
+      'patchEditor.rename': async (name) => this.#editDraft((d) => D.renameDraft(d, name)),
+      'patchEditor.download': async () => this.#downloadDraft(),
+      // Overwrites only with overwriteConfirmed, after downloading a backup of the slot.
+      'patchEditor.save': (slot, overwriteConfirmed) => this.#queued(() => this.#saveDraft(slot, overwriteConfirmed)),
       'rhythm.refresh': () => this.#queued(() => this.#readRhythmState()),
       'rhythm.start': () => this.#queued(() => this.#transport('start')),
       'rhythm.stop': () => this.#queued(() => this.#transport('stop')),
@@ -56,6 +87,7 @@ export class G6Actions {
     midi.addEventListener('message', (e) => this.#onDeviceMessage(e.detail.body));
     midi.addEventListener('ports', (e) => this.#onPorts(e.detail.present));
     this.store.set({ patchList: loadPatchList() });
+    this.effectList = readJson(EFFECT_LIST_KEY)?.records ?? null; // module file → { param: { max, default } }
     this.#updateStorage({ loadUncertain: readJson(WAV_LOAD_UNCERTAIN_KEY) });
     const looper = readJson(LOOPER_KEY) || {};
     // The play permission is never restored from storage: a reload always needs a new confirmation.
@@ -102,6 +134,7 @@ export class G6Actions {
         const name = await this.#setupLiveSession();
         const slot = await this.#readActiveSlot();
         this.store.set({ connection: 'connected', slot, patchName: name });
+        await this.#readChain();
         await this.#readRhythmState();
       });
     } catch (err) {
@@ -132,6 +165,8 @@ export class G6Actions {
   async #readActivePatchName() {
     const dump = await this.midi.request(P.MSG.requestActivePatch, P.isActivePatchDump, 1500);
     this.midi.sendSysex(P.MSG.hostAck);
+    this.activeEffectIds = dump ? P.parseActivePatchEffectIds(dump) : null;
+    this.activePtcf = dump ? P.parseActivePatchPtcf(dump) : null;
     return dump ? P.parseActivePatchName(dump) : null;
   }
 
@@ -150,7 +185,8 @@ export class G6Actions {
   async #refreshPatch() {
     const slot = await this.#readActiveSlot();
     const name = await this.#readActivePatchName();
-    this.store.set({ slot, patchName: name ?? '?' });
+    this.store.set({ slot, patchName: name ?? '?', editor: null });
+    await this.#readChain();
   }
 
   async #selectSlot(slot) {
@@ -159,7 +195,8 @@ export class G6Actions {
     for (const message of P.patchSelectMessages(slot)) this.midi.sendChannel(message);
     await sleep(400);
     const name = await this.#readActivePatchName();
-    this.store.set({ slot, patchName: name ?? '?' });
+    this.store.set({ slot, patchName: name ?? '?', editor: null });
+    await this.#readChain();
   }
 
   async #step(delta) {
@@ -189,10 +226,254 @@ export class G6Actions {
       this.inPcMode = false;
       this.store.set({ listProgress: null });
       await this.#setupLiveSession().catch(() => {});
+      if (this.midi.attached) await this.#readChain();
       this.store.set({ connection: this.midi.attached ? 'connected' : 'disconnected' });
     }
     savePatchList(list);
     this.store.set({ patchList: list });
+  }
+
+  // ---------- effect chain ----------
+
+  /**
+   * Display read (64 02) of blocks 0-8, combined with the effect ids of the last patch dump. Never throws: when the
+   * chain cannot be read it is cleared and a notice explains why, so a patch change still succeeds.
+   */
+  async #readChain() {
+    let reply = null;
+    try {
+      reply = await this.midi.request(P.displayRequestMsg(), P.isDisplayReply, 1500);
+    } catch (err) {
+      this.store.set({ chain: null, notice: `Effect chain not read: ${err.message}` });
+      return false;
+    }
+    if (!reply) {
+      this.store.set({ chain: null, notice: 'No reply to the display request: effect chain not shown.' });
+      return false;
+    }
+    this.lastDisplay = P.parseDisplay(reply);
+    this.store.set({ chain: buildChain(this.lastDisplay, this.activeEffectIds) });
+    return true;
+  }
+
+  /** Switch one effect on or off: fresh read, select the block, press/release, wait for the G6 confirmation. */
+  async #toggleEffect(block) {
+    block = Number(block);
+    if (!P.isValidBlock(block)) throw new Error(`Block out of range (${P.BLOCK_MIN}-${P.BLOCK_MAX}).`);
+    if (!(await this.#readChain())) throw new Error('Effect chain not readable: nothing sent.');
+    const unit = this.store.get().chain.find((u) => u.block === block);
+    if (!unit) throw new Error(`Block ${block + 1} is the second half of a large effect: nothing sent.`);
+    if (unit.empty) throw new Error(`Block ${block + 1} is empty: nothing sent.`);
+
+    this.store.set({ chainPending: block });
+    try {
+      const confirmation = this.midi.waitFor((bytes) => {
+        const change = P.parseEffectOnOff(P.bodyOf(bytes));
+        return Boolean(change && change.confirmed && change.block === block);
+      }, TOGGLE_CONFIRM_TIMEOUT_MS);
+      this.midi.sendSysex(P.selectBlockMsg(block));
+      this.midi.sendSysex(P.MSG.toggleEffectPress);
+      await sleep(TOGGLE_PRESS_MS);
+      this.midi.sendSysex(P.MSG.toggleEffectRelease);
+      const bytes = await confirmation;
+      if (!bytes) {
+        this.store.set({ notice: `${unit.name}: on/off not confirmed by the G6 (not resent). Check the display.` });
+        await this.#readChain();
+        return;
+      }
+      this.#setEffectOn(block, P.parseEffectOnOff(P.bodyOf(bytes)).on);
+    } finally {
+      this.store.set({ chainPending: null });
+    }
+  }
+
+  // ---------- effect parameters ----------
+
+  /** Open the parameters of one effect: effect list (read once, PC Mode), then a fresh patch dump and display. */
+  async #openEditor(block) {
+    block = Number(block);
+    if (!P.isValidBlock(block)) throw new Error(`Block out of range (${P.BLOCK_MIN}-${P.BLOCK_MAX}).`);
+    if (!this.effectList) await this.#loadEffectList();
+    await this.#refreshEditor(block);
+  }
+
+  /** Read the active patch and the display again, and rebuild the editor of `block`. */
+  async #refreshEditor(block) {
+    await this.#readActivePatchName();
+    if (!(await this.#readChain())) throw new Error('Effect chain not readable.');
+    const unit = this.store.get().chain.find((u) => u.block === block);
+    if (!unit || unit.empty) {
+      this.store.set({ editor: null });
+      throw new Error(`Block ${block + 1}: no effect to edit.`);
+    }
+    this.store.set({ editor: buildEditor(unit, this.lastDisplay, this.activePtcf, this.activeEffectIds, this.effectList) });
+  }
+
+  /** One setter, sent once, checked against the range read from the G6; then the editor is read again. */
+  async #setParam(block, param, value) {
+    [block, param, value] = [block, param, value].map(Number);
+    const editor = this.store.get().editor;
+    const entry = editor && editor.block === block ? editor.params.find((p) => p.param === param) : null;
+    if (!entry) throw new Error('This parameter is not open in the editor: nothing sent.');
+    if (!entry.editable) throw new Error(`${entry.label}: range unknown, read-only. Nothing sent.`);
+    if (!Number.isInteger(value) || value < 0 || value > entry.max) {
+      throw new Error(`${entry.label}: raw value must be between 0 and ${entry.max}. Nothing sent.`);
+    }
+    this.store.set({ editorPending: param });
+    try {
+      const confirmation = this.midi.waitFor((bytes) => {
+        const change = P.parseEffectParamConfirmation(P.bodyOf(bytes));
+        return Boolean(change && change.block === block && change.param === param);
+      }, CONFIRM_TIMEOUT_MS * 1.5);
+      this.midi.sendSysex(P.selectBlockMsg(block));
+      this.midi.sendSysex(P.effectParamMsg(block, param, value));
+      const confirmed = await confirmation;
+      await this.#refreshEditor(block);
+      if (!confirmed) {
+        this.store.set({
+          notice: `${editor.name} ${entry.label}: no confirmation from the G6 (this happens when the value was already set; not resent).`,
+        });
+      }
+    } finally {
+      this.store.set({ editorPending: null });
+    }
+  }
+
+  async #reloadEffectList() {
+    const block = this.store.get().editor?.block;
+    await this.#loadEffectList();
+    if (block !== undefined) await this.#refreshEditor(block);
+  }
+
+  /**
+   * Read-only, PC Mode for a few seconds: 64 04, then one 64 05 at a time until 64 07. Stored in the browser and
+   * read again only on request. Leaves PC Mode and restores the live session in any case.
+   */
+  async #loadEffectList() {
+    const records = {};
+    this.inPcMode = true;
+    this.store.set({ connection: 'busy', effectListProgress: 0 });
+    try {
+      if (!(await this.midi.request(P.MSG.enterPcMode, P.isOk, 1000))) throw new Error('The G6 did not enter PC Mode.');
+      if (!(await this.midi.request(P.MSG.editorMode, P.isOk, 1000))) throw new Error('The G6 does not respond.');
+      if (!(await this.midi.request(P.MSG.effectsListStart, P.isOk, 1000))) throw new Error('The G6 did not start the effect list.');
+      for (let count = 0; ; count++) {
+        if (count >= EFFECT_LIST_MAX_RECORDS) throw new Error('Effect list too long: stopped.');
+        const frame = await this.midi.requestFrame(
+          P.MSG.effectsListNext,
+          (f) => P.isEffectRecordFrame(f) || P.isEffectsEndFrame(f),
+          1000,
+        );
+        if (!frame) throw new Error('Timeout while reading the effect list.');
+        if (P.isEffectsEndFrame(frame)) break;
+        const { file, params } = P.parseEffectRecord(frame);
+        records[file] = params;
+        if (count % 10 === 0) this.store.set({ effectListProgress: count });
+      }
+    } finally {
+      this.midi.sendSysex(P.MSG.exitPcMode);
+      await sleep(100);
+      this.inPcMode = false;
+      this.store.set({ effectListProgress: null });
+      await this.#setupLiveSession().catch(() => {});
+      this.store.set({ connection: this.midi.attached ? 'connected' : 'disconnected' });
+    }
+    this.effectList = records;
+    writeJson(EFFECT_LIST_KEY, { readAt: Date.now(), records });
+  }
+
+  // ---------- patch editor ----------
+
+  async #openPatchEditor() {
+    if (!this.effectList) await this.#loadEffectList();
+    await this.#readActivePatchName();
+    if (!this.activePtcf) throw new Error('The active patch could not be read.');
+    const draft = D.draftFromPatch(this.activePtcf);
+    this.store.set({ editor: null, patchDraft: { ...draft, source: { slot: this.store.get().slot, name: draft.name } } });
+  }
+
+  async #editDraft(change) {
+    const draft = this.store.get().patchDraft;
+    if (!draft) throw new Error('The patch editor is not open.');
+    this.store.set({ patchDraft: change(draft) });
+  }
+
+  #draftFileName(draft, prefix = '') {
+    const safe = draft.name.trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'patch';
+    return `${prefix}${safe}.zptc`;
+  }
+
+  async #downloadDraft() {
+    const draft = this.store.get().patchDraft;
+    if (!draft) throw new Error('The patch editor is not open.');
+    this.saveFile(this.#draftFileName(draft), D.buildPatch(draft));
+  }
+
+  /**
+   * PC Mode: read the slot; if it holds a patch, write only with the user's confirmation and after downloading a
+   * backup of it. Then 56, 45 (data), 57, each sent once and confirmed, and a read back compared byte by byte.
+   * Leaves PC Mode in any case, then activates the slot.
+   */
+  async #saveDraft(slot, overwriteConfirmed) {
+    slot = Number(slot);
+    if (!P.isValidSlot(slot)) throw new Error(`Slot out of range (${P.SLOT_MIN}-${P.SLOT_MAX}). Nothing written.`);
+    const draft = this.store.get().patchDraft;
+    if (!draft) throw new Error('The patch editor is not open.');
+    const ptcf = D.buildPatch(draft);
+    const message = P.writeStoredPatchMsg(slot, ptcf);
+
+    let readBack = null;
+    let previous = null;
+    this.inPcMode = true;
+    this.store.set({ connection: 'busy', patchSaving: slot });
+    try {
+      if (!(await this.midi.request(P.MSG.enterPcMode, P.isOk, 1000))) throw new Error('The G6 did not enter PC Mode. Nothing written.');
+      if (!(await this.midi.request(P.MSG.editorMode, P.isOk, 1000))) throw new Error('The G6 does not respond. Nothing written.');
+      const old = await this.midi.request(P.readStoredPatchMsg(slot), (b) => P.isStoredPatchDump(b, slot), 1000);
+      if (!old) throw new Error(`No reply while reading slot ${slot}. Nothing written.`);
+      const oldPtcf = P.parseStoredPatch(old);
+      previous = P.ptcfName(oldPtcf);
+      if (previous !== P.EMPTY_PATCH_NAME) {
+        if (!overwriteConfirmed) {
+          throw new Error(`Slot ${slot} holds "${previous}": nothing written. Tick the overwrite confirmation to replace it.`);
+        }
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+        this.saveFile(this.#draftFileName({ name: previous }, `slot${slot}_backup_${stamp}_`), oldPtcf);
+      }
+      if (!(await this.midi.request(P.MSG.writeBegin, P.isOk, 1000))) throw new Error('No confirmation of the write start: nothing written.');
+      if (!(await this.midi.request(message, P.isOk, 2000))) {
+        throw new Error(`No confirmation of the patch data: slot ${slot} may be incomplete. Not resent.`);
+      }
+      if (!(await this.midi.request(P.MSG.writeEnd, P.isOk, 1000))) {
+        throw new Error(`No confirmation of the write end: check slot ${slot}. Not resent.`);
+      }
+      const back = await this.midi.request(P.readStoredPatchMsg(slot), (b) => P.isStoredPatchDump(b, slot), 1000);
+      readBack = back ? P.parseStoredPatch(back) : null;
+    } finally {
+      this.midi.sendSysex(P.MSG.exitPcMode);
+      await sleep(100);
+      this.inPcMode = false;
+      this.store.set({ patchSaving: null });
+      await this.#setupLiveSession().catch(() => {});
+      this.store.set({ connection: this.midi.attached ? 'connected' : 'disconnected' });
+    }
+
+    const identical = readBack !== null && readBack.length === ptcf.length && readBack.every((x, k) => x === ptcf[k]);
+    const list = { ...this.store.get().patchList, [slot]: P.ptcfName(readBack ?? ptcf) };
+    savePatchList(list);
+    this.store.set({ patchList: list });
+    if (!identical) {
+      throw new Error(`Slot ${slot} written, but the read back ${readBack ? 'differs from' : 'did not return'} the patch sent: check it on the G6.`);
+    }
+    await this.#selectSlot(slot);
+    const replaced = previous !== P.EMPTY_PATCH_NAME ? ` (replaced "${previous}": backup downloaded)` : '';
+    this.store.set({ patchDraft: null, notice: `"${draft.name}" saved to slot ${slot}${replaced}, read back identical, now active.` });
+  }
+
+  #setEffectOn(block, on) {
+    const chain = this.store.get().chain;
+    if (!chain || !chain.some((u) => u.block === block && !u.empty)) return;
+    this.store.set({ chain: chain.map((u) => (u.block === block ? { ...u, on } : u)) });
   }
 
   // ---------- rhythm ----------
@@ -504,15 +785,24 @@ export class G6Actions {
       this.store.set({ notice: 'Looper event from the device: play permission withdrawn. Check the display and confirm again.' });
       return;
     }
+    // On/off of a chain block: a confirmation carries the new state (also when another client switched it);
+    // a switch on the device only says that something changed, so the chain is read again.
+    const onOff = P.parseEffectOnOff(body);
+    if (onOff) {
+      if (onOff.confirmed) this.#setEffectOn(onOff.block, onOff.on);
+      else this.midi.run(() => this.#readChain()).catch((err) => this.store.set({ error: err.message }));
+      return;
+    }
     const slot = P.parsePatchChanged(body);
     if (slot !== null) {
-      this.store.set({ slot, patchName: '…' });
+      this.store.set({ slot, patchName: '…', chain: null, editor: null });
       this.midi
         .run(async () => {
           await sleep(50);
           if (this.store.get().slot !== slot) return;
           const name = await this.#readActivePatchName();
           this.store.set({ patchName: name ?? '?' });
+          await this.#readChain();
         })
         .catch((err) => this.store.set({ error: err.message }));
       return;

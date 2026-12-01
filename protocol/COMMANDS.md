@@ -37,6 +37,8 @@ Test frames for every format are in [`test-vectors.json`](test-vectors.json).
 | Write stored patch (PC Mode) | `56` → `45 00 00 BB 00 PP 00 28 06 <packed data> <CRC>` → `57` | OK after each step; CRC = `crc32(808 bytes) ^ 0xFFFFFFFF` as 5 × 7 bits, LSB first. **Overwrites the slot.** |
 
 The PTCF block is the `.zptc` file format: bytes 0–3 `PTCF`, 4–7 length (little endian), name at 26–35.
+The active patch dump carries the **live** values: verified on firmware 2.00 (1 December 2026) by setting a parameter
+with the live setter (Comp VOL 80 → 70) and reading it back from the dump's `EDTB` entry, without saving.
 For writing, it is padded with zeros to 808 bytes.
 
 ## Verified — live control (outside PC Mode)

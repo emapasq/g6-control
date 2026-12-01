@@ -9,6 +9,16 @@ const store = createStore(initialState);
 const midi = new G6Midi();
 const actions = new G6Actions(midi, store);
 
+// .zptc downloads (patch editor export and backups of overwritten slots) go to the browser's download folder
+actions.saveFile = (fileName, bytes) => {
+  const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: 'application/octet-stream' }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: fileName });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+
 bindUi({ actions, store, midi });
 
 // Future inputs (e.g. a MIDI foot controller) will only need `actions`: see js/inputs/README.md

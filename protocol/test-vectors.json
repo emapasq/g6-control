@@ -177,14 +177,6 @@
       "reason": "patch volume: valid range not established"
     },
     {
-      "id": "patch-write-start",
-      "frame": "F0 52 00 6E 56 F7",
-      "reason": "patch writes are not exposed in the web app (the MCP server allows them, with backup and read-back)",
-      "blocked_in": [
-        "webapp"
-      ]
-    },
-    {
       "id": "wav-list-too-many",
       "frame": "F0 52 00 6E 64 37 00 00 32 00 F7",
       "reason": "51 records: at most 50 per request"
