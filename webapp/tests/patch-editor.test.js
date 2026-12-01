@@ -31,7 +31,8 @@ test('the effect table matches the format guide', () => {
   assert.equal(render(parseGuide(GUIDE)), readFileSync(new URL('../public/js/effect-table.js', import.meta.url), 'utf8'));
   assert.deepEqual(EFFECT_TABLE[0x02000051], { name: 'Gt GEQ', load: 5, blocks: 2 }); // checked on a stored patch
   assert.deepEqual(EFFECT_TABLE[0x03000080], { name: 'MetalWRLD', load: 10, blocks: 1 });
-  assert.equal(EFFECT_TABLE[0x03000101].blocks, null); // TS+Boost: not checked yet
+  assert.equal(EFFECT_TABLE[0x03000101].blocks, 2); // TS+Boost: checked on the G6 display
+  assert.ok(Object.values(EFFECT_TABLE).every((row) => row.blocks !== null)); // every size checked
   assert.deepEqual(EFFECT_TABLE[0x05080010], { name: 'KP4x12', load: 8, blocks: 1 });
 });
 
@@ -89,7 +90,7 @@ test('adding: positions, processor, size not checked, effect not on the G6', () 
   assert.match(D.canPlace(draft, 0x03000010, effectList).reason, /positions/);
   draft = D.removeUnit(draft, draft.units[0].uid); // 8 positions
   assert.equal(D.canPlace(draft, 0x03000010, effectList).ok, true);
-  assert.match(D.canPlace(draft, 0x03000101, effectList).reason, /not checked/); // TS+Boost
+  assert.match(D.canPlace(draft, 0x03000101, effectList).reason, /effect list of this G6/); // TS+Boost, not in this list
   assert.match(D.canPlace(draft, 0x03000020, effectList).reason, /effect list of this G6/);
   assert.match(D.canPlace(draft, 0x04000012, { 'MS800_AU.ZD2': {} }).reason, /positions/); // an amp needs 2
   draft = D.addUnit(draft, 0x03000010, effectList, draft.units[0].uid);

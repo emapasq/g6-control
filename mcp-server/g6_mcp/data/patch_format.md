@@ -119,8 +119,9 @@ def build_patch(template, name, chain, footswitches):
 ## Effects (firmware 2.00)
 
 *Load %* is the processing load shown on the G6 screen. *Blocks*: 2 = takes two chain entries; `?` = more than four
-parameters, not checked. Gt GEQ, Kick FLNG and PhaseDly (2) and MetalWRLD (1) were checked in patches stored on a G6
-(1 December 2026). Parameters are listed in storage order as `name min–max` or `name (choices)`. Impulse
+parameters, not checked. Gt GEQ, Kick FLNG and PhaseDly (2) and MetalWRLD (1) were checked in patches stored on a G6;
+St Gt GEQ, EG FLTR, TS+Boost, RedCR+BST, Duo Phase, Hold DLY, Dual DLY, A-Pan DLY, TapeEcho3, SpaceHole and HoldVerb (2)
+on the G6 display, where large effects look bigger (EFFECT BOARD mode) (1 December 2026). Parameters are listed in storage order as `name min–max` or `name (choices)`. Impulse
 responses (ids `0x1b…`, 27% each) are not listed. Ids come from the zoom-zt2 module list (MIT) and patches saved on a
 G6; the module file of each id is in `effect_files.json`.
 
@@ -149,9 +150,9 @@ G6; the module file of each id is in `effect_files.json`.
 | 0x02000040 | SeqFLTR | 7 | 1 | Step 2–8 · PTTRN 1–8 · Speed 1–50 · RESO 0–10 |
 | 0x02000051 | Gt GEQ | 5 | 2 | 160 −12–12 · 400 −12–12 · 800 −12–12 · 3.2k −12–12 · 6.4k −12–12 · 12k −12–12 · VOL 0–100 |
 | 0x02000054 | Gt GEQ 7 | 5 | 2 | 100 −12–12 · 200 −12–12 · 400 −12–12 · 800 −12–12 · 1.6k −12–12 · 3.2k −12–12 · 6.4k −12–12 · VOL 0–100 |
-| 0x02000061 | St Gt GEQ | 9 | ? | 160 −12–12 · 400 −12–12 · 800 −12–12 · 3.2k −12–12 · 6.4k −12–12 · 12k −12–12 · VOL 0–100 |
+| 0x02000061 | St Gt GEQ | 9 | 2 | 160 −12–12 · 400 −12–12 · 800 −12–12 · 3.2k −12–12 · 6.4k −12–12 · 12k −12–12 · VOL 0–100 |
 | 0x02000070 | ParaEQ | 4 | 1 | FREQ 20 Hz–20 kHz (list) · Q 0.5–16 (list) · Gain −12–12 · VOL 0–100 |
-| 0x02000081 | EG FLTR | 9 | ? | FREQ1 0–100 · FREQ2 0–100 · RESO 0–100 · Type (list, HPF2…LPF4) · Speed 0–100 · BAL 0–100 · VOL 0–100 |
+| 0x02000081 | EG FLTR | 9 | 2 | FREQ1 0–100 · FREQ2 0–100 · RESO 0–100 · Type (list, HPF2…LPF4) · Speed 0–100 · BAL 0–100 · VOL 0–100 |
 | 0x02000090 | RndmFLTR | 7 | 1 | Type (HPF, BPF, LPF) · Speed 1–50 · BAL 0–100 · VOL 0–100 |
 | 0x020000a0 | LowPassFL | 7 | 1 | FREQ 0–100 · Sense (list, FST100…SLW100) · RESO (list, 2P-10…4P-10) · BAL 0–100 |
 | 0x020000b0 | Exciter | 7 | 1 | Bass 0–100 · Treble 0–100 · VOL 0–100 · ON/OFF (LATCH, UnLATCH) |
@@ -177,8 +178,8 @@ G6; the module file of each id is in `effect_files.json`.
 | 0x030000d0 | NYC Muff | 11 | 1 | SUSTN 0–100 · Tone 0–100 · BAL 0–100 · VOL 0–100 |
 | 0x030000e0 | HG THRTTL | 22 | 1 | Gain 0–100 · Tone 0–100 · MdCut 0–100 · VOL 0–100 |
 | 0x030000f0 | BG GRID | 13 | 1 | Gain 0–100 · Tone 0–100 · BAL 0–100 · VOL 0–100 |
-| 0x03000101 | TS+Boost | 11 | ? | Gain 0–100 · Tone 0–100 · VOL 0–100 · Comp 0–2 · Boost 0–100 · Bass 0–100 · Treble 0–100 · Order (BOOST-OD, OD-BOOST) |
-| 0x03000111 | RedCR+BST | 10 | ? | Gain 0–100 · Tone 0–100 · PRSNC 0–100 · VOL 0–100 · Comp 0–2 · LO/HI (LO, HI) · Boost 0–100 · Order (BOOST-CR, CR-BOOST) |
+| 0x03000101 | TS+Boost | 11 | 2 | Gain 0–100 · Tone 0–100 · VOL 0–100 · Comp 0–2 · Boost 0–100 · Bass 0–100 · Treble 0–100 · Order (BOOST-OD, OD-BOOST) |
+| 0x03000111 | RedCR+BST | 10 | 2 | Gain 0–100 · Tone 0–100 · PRSNC 0–100 · VOL 0–100 · Comp 0–2 · LO/HI (LO, HI) · Boost 0–100 · Order (BOOST-CR, CR-BOOST) |
 | 0x03000120 | DIST 1 | 12 | 1 | Gain 0–100 · Tone 0–100 · VOL 0–100 · Comp (ORG, MOD) |
 | 0x03000130 | Squeak | 10 | 1 | Gain 0–100 · FLTR 0–100 · VOL 0–100 · DryMx 0–100 |
 | 0x03000140 | UpOctBSTR | 14 | 1 | UpOct 0–100 · DryMx 0–100 · Bottom 0–100 · PRSNC 0–100 |
@@ -266,7 +267,7 @@ Hi 0–100 · Lo 0–100.
 | 0x06000140 | BendCho | 7 | 1 | Mode (UP, DOWN) · Depth 0–100 · Time 0–50 · BAL 0–100 |
 | 0x06000150 | AnalogCho | 8 | 1 | Depth 0–100 · Rate 0–100 · Tone 0–100 · Mix 0–100 |
 | 0x06000160 | WarpPhase | 7 | 1 | Mode (GO, BACK) · Speed 1–50 · RESO 0–10 · VOL 0–100 |
-| 0x06000171 | Duo Phase | 8 | ? | DPT A 1–100 · RateA 1–50 · ResoA 0–10 · Link (SERI, PARA, STR) · DPT B 1–100 · Rate B (1–50, SyncA, RvrsA) · Reso B 0–10 · VOL 0–100 |
+| 0x06000171 | Duo Phase | 8 | 2 | DPT A 1–100 · RateA 1–50 · ResoA 0–10 · Link (SERI, PARA, STR) · DPT B 1–100 · Rate B (1–50, SyncA, RvrsA) · Reso B 0–10 · VOL 0–100 |
 | 0x06000180 | GEMINOS | 8 | 1 | Tight 0–100 · Mode (MN-3, MN-2, MN-1, ST-1, ST-2, ST-3) · Wet 0–100 · Dry 0–100 |
 
 ### SFX
@@ -288,15 +289,15 @@ Hi 0–100 · Lo 0–100.
 | 0x08000030 | TapeEcho | 6 | 1 | Time 1–2000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x08000040 | ReverseDL | 5 | 1 | Time 10–2000 · F.B 0–100 · BAL 0–100 · Tail (OFF, ON) |
 | 0x08000050 | ModDelay | 6 | 1 | Time 1–2000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) |
-| 0x08000061 | Hold DLY | 5 | ? | Time 1–4000 · F.B 0–100 · HiDMP 0–10 · Tone 0–100 · Mix 0–100 · P-P (MONO, P-P) · Tail (OFF, ON) |
+| 0x08000061 | Hold DLY | 5 | 2 | Time 1–4000 · F.B 0–100 · HiDMP 0–10 · Tone 0–100 · Mix 0–100 · P-P (MONO, P-P) · Tail (OFF, ON) |
 | 0x08000080 | P-P Delay | 5 | 1 | Time 1–4000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x08000090 | FilterDly | 7 | 1 | Time 1–2000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) |
-| 0x080000a1 | Dual DLY | 13 | ? | TimeA 0–1490 · F.B A 0–110 · TimeB 0–1490 · F.B B 0–110 · DlyMx 0–100 · BAL 0–100 · Depth (list) · Speed 0–50 |
+| 0x080000a1 | Dual DLY | 13 | 2 | TimeA 0–1490 · F.B A 0–110 · TimeB 0–1490 · F.B B 0–110 · DlyMx 0–100 · BAL 0–100 · Depth (list) · Speed 0–50 |
 | 0x080000b0 | Pitch DLY | 7 | 1 | Pitch −12–12 · Time 1–2000 · F.B 0–100 · Mix 0–100 |
 | 0x080000c0 | SlapBackD | 11 | 1 | Time 1–300 · F.B 0–100 · Mix 0–100 · SubDv (list) |
-| 0x080000d1 | A-Pan DLY | 8 | ? | Time 1–1500 · F.B 0–100 · Mix 0–100 · Link (PAN-DLY, DLY-PAN) · Cycle (list) · Width 0–50 · Clip 0–10 |
+| 0x080000d1 | A-Pan DLY | 8 | 2 | Time 1–1500 · F.B 0–100 · Mix 0–100 · Link (PAN-DLY, DLY-PAN) · Cycle (list) · Width 0–50 · Clip 0–10 |
 | 0x080000e1 | PhaseDly | 10 | 2 | Time 1–2000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) · Color (4 STG, 8 STG, INV 4, INV 8) · Depth 0–100 · Rate 1–50 · Reso 0–100 |
-| 0x080000f1 | TapeEcho3 | 14 | ? | Gain 0–100 · Hi 0–100 · Lo 0–100 · VOL 0–100 · Time 10–1000 · F.B 0–100 · Mix 0–100 · RecLv 0–100 |
+| 0x080000f1 | TapeEcho3 | 14 | 2 | Gain 0–100 · Hi 0–100 · Lo 0–100 · VOL 0–100 · Time 10–1000 · F.B 0–100 · Mix 0–100 · RecLv 0–100 |
 | 0x08000100 | ICE Delay | 21 | 1 | INTVL (list, −OCT…2 OCT) · Time 60–1300 · F.B 0–100 · Mix 0–100 |
 | 0x08000110 | SlwAtkDly | 13 | 1 | Swell 1–50 · Time 1–1900 · F.B 0–100 · Mix 0–100 |
 | 0x08000120 | SoftEcho | 20 | 1 | MOD (OFF, ON) · Time 19–581 · F.B 0–100 · Mix 0–100 |
@@ -316,13 +317,13 @@ Hi 0–100 · Lo 0–100.
 | 0x09000060 | FD Spring | 20 | 1 | Color (list) · Lo 0–100 · Hi 0–100 · Mix 0–100 |
 | 0x09000070 | Plate | 17 | 1 | PreD 1–200 · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x09000080 | EarlyRef | 8 | 1 | Decay 1–30 · Shape −10–10 · Tone 0–10 · Mix 0–100 |
-| 0x09000091 | SpaceHole | 23 | ? | PreD 0–1000 · Decay −100–100 · F.B 0–100 · Mix 0–100 · Depth 0–100 · Speed 0–100 · Size 0–100 |
+| 0x09000091 | SpaceHole | 23 | 2 | PreD 0–1000 · Decay −100–100 · F.B 0–100 · Mix 0–100 · Depth 0–100 · Speed 0–100 · Size 0–100 |
 | 0x090000a0 | Church | 24 | 1 | PreD 0–200 · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x090000b0 | Ambience | 23 | 1 | PreD 0–200 · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x090000c0 | ParticleR | 30 | 1 | Mode (STBL, CRTCL, HZD) · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x090000d0 | Chamber | 18 | 1 | PreD 0–200 · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) |
 | 0x090000e0 | GateRev | 16 | 1 | Color 1–5 · Decay 0–100 · Tone 0–100 · BAL 0–100 |
-| 0x090000f1 | HoldVerb | 17 | ? | PreD 1–200 · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) · Color 0–100 · LoDMP 0–100 · HiDMP 0–100 |
+| 0x090000f1 | HoldVerb | 17 | 2 | PreD 1–200 · Decay 0–100 · Mix 0–100 · Tail (OFF, ON) · Color 0–100 · LoDMP 0–100 · HiDMP 0–100 |
 
 ### Pedal
 
