@@ -246,17 +246,19 @@ footer { text-align: center; padding: 8px 24px 24px; }
 }
 .fx:active:not(:disabled) { transform: scale(0.97); }
 .fx:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* LED with a dark bezel, so a lit LED stays visible on red (Drive) and on light boxes */
 .fx-led {
   position: absolute;
-  top: 7px;
+  top: 6px;
   left: 50%;
-  width: 8px;
-  height: 8px;
-  margin-left: -4px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55);
 }
-.fx[data-on="true"] .fx-led { background: #ff2a1f; box-shadow: 0 0 6px #ff2a1f; }
+.fx[data-on="true"] .fx-led { background: #ff3b30; box-shadow: 0 0 0 2px #1a0d0c, 0 0 6px 1px #ff3b30; }
 
 /* Off: category colour kept on the border, faded content */
 .fx[data-on="false"] { background: transparent; color: var(--fx); }

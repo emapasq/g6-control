@@ -4,6 +4,8 @@
 
 import { AMP_SECOND_HALF_ID, BLOCK_MAX } from './g6-protocol.js';
 
+export const EMPTY_BLOCK_NAME = 'Bypass';
+
 /** Category of each effect id prefix (id >> 24). Colours are in css/style.css (data-category). */
 export const EFFECT_CATEGORIES = Object.freeze({
   0x01: 'dynamics',
@@ -60,7 +62,9 @@ export function buildChain(display, ids = null) {
       previous.span = 2;
       continue;
     }
-    const empty = !name || (ids !== null && id === 0);
+    // Empty position: no name, id 0, or beyond the entries stored in the patch (a patch can store fewer than 9).
+    // The display names an empty position "Bypass" (no effect of the G6 has that name).
+    const empty = !name || name === EMPTY_BLOCK_NAME || (ids !== null && (id === 0 || id === undefined));
     units.push({
       block,
       span: 1,

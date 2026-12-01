@@ -135,3 +135,17 @@ test('a confirmation from another client updates the box', async () => {
   await wait(10);
   assert.equal(store.get().chain.find((u) => u.block === 4).on, false);
 });
+
+test('a patch that stores fewer than 9 entries: the display shows "Bypass", drawn as an empty position', async () => {
+  const g6 = new FakeG6();
+  g6.chain[8] = { name: 'Bypass', id: undefined };
+  const realIds = g6.chain.map((u) => u.id);
+  const ptcfIds = realIds.slice(0, 8); // only 8 entries stored
+  const display = P.parseDisplay(g6.displayReply());
+  const chain = buildChain(display, ptcfIds);
+  const last = chain[chain.length - 1];
+  assert.equal(last.block, 8);
+  assert.equal(last.empty, true);
+  assert.equal(last.category, 'empty');
+  assert.equal(buildChain(display, null).at(-1).empty, true); // also without the ids
+});
