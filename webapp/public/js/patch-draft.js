@@ -114,6 +114,11 @@ export function canPlace(draft, id, effectList, replacing = null) {
   if (info.blocks === null) return { ok: false, reason: 'size (1 or 2 positions) not checked yet' };
   if (!effectList?.[EFFECT_FILES[id]]) return { ok: false, reason: 'not in the effect list of this G6' };
   const old = replacing ? draft.units.find((u) => u.uid === replacing) : null;
+  // One Pedal-category effect per patch (owner's manual: with EXTERNAL PEDAL off, a second one cannot be added;
+  // that setting cannot be read, so the stricter rule always applies).
+  if (effectCategory(id) === 'pedal' && draft.units.some((u) => u.uid !== replacing && effectCategory(u.id) === 'pedal')) {
+    return { ok: false, reason: 'only one Pedal effect per patch' };
+  }
   const { positions, load } = usage(draft);
   if (positions - (old?.span ?? 0) + info.blocks > MAX_POSITIONS) return { ok: false, reason: 'not enough free positions' };
   const oldLoad = old ? effectInfo(old.id)?.load ?? 0 : 0;

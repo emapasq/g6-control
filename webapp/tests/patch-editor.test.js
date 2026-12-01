@@ -6,6 +6,7 @@ import { FakeG6, page, resetStorage, makePtcf } from './fake-g6.js';
 import * as P from '../public/js/g6-protocol.js';
 import * as D from '../public/js/patch-draft.js';
 import { EFFECT_TABLE } from '../public/js/effect-table.js';
+import { EFFECT_FILES } from '../public/js/effect-files.js';
 import { parseGuide, render } from '../tools/effect-table.mjs';
 
 beforeEach(resetStorage);
@@ -199,4 +200,18 @@ test('download exports the draft as a .zptc file without talking to the G6', asy
   assert.equal(files[0].name, 'TestPatch.zptc');
   assert.doesNotThrow(() => P.checkPtcf(files[0].bytes));
   assert.equal(g6.sent.length, sent);
+});
+
+test('one Pedal effect per patch: a second one cannot be added, but the existing one can be replaced', () => {
+  const effectList = { 'PDLVOL.ZD2': {}, 'BLCK_WAH.ZD2': {}, 'TS_DRIVE.ZD2': {} };
+  const files = Object.fromEntries(Object.entries(EFFECT_FILES).filter(([, f]) => f in effectList));
+  const wah = Number(Object.keys(files).find((id) => files[id] === 'BLCK_WAH.ZD2'));
+  assert.ok(wah, 'BlackWah in the module table');
+  let draft = D.draftFromPatch(TRANSAC); // ends with PDL Vol
+  draft = D.removeUnit(draft, draft.units[0].uid);
+  assert.match(D.canPlace(draft, wah, effectList).reason, /only one Pedal effect/);
+  const pdlVol = draft.units.find((u) => D.effectInfo(u.id).name === 'PDL Vol');
+  assert.equal(D.canPlace(draft, wah, effectList, pdlVol.uid).ok, true);
+  draft = D.removeUnit(draft, pdlVol.uid);
+  assert.equal(D.canPlace(draft, wah, effectList).ok, true);
 });
