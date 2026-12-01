@@ -119,7 +119,8 @@ def build_patch(template, name, chain, footswitches):
 ## Effects (firmware 2.00)
 
 *Load %* is the processing load shown on the G6 screen. *Blocks*: 2 = takes two chain entries; `?` = more than four
-parameters, not checked. Parameters are listed in storage order as `name min–max` or `name (choices)`. Impulse
+parameters, not checked. Gt GEQ, Kick FLNG and PhaseDly (2) and MetalWRLD (1) were checked in patches stored on a G6
+(1 December 2026). Parameters are listed in storage order as `name min–max` or `name (choices)`. Impulse
 responses (ids `0x1b…`, 27% each) are not listed. Ids come from the zoom-zt2 module list (MIT) and patches saved on a
 G6; the module file of each id is in `effect_files.json`.
 
@@ -146,7 +147,7 @@ G6; the module file of each id is in `effect_files.json`.
 | 0x02000020 | Resonance | 6 | 1 | Mode (DOWN, UP) · Sense 1–10 · RESO 0–10 · VOL 0–100 |
 | 0x02000030 | Cry | 5 | 1 | Range 1–10 · RESO 0–10 · Sense −10–−1, 1–10 · BAL 0–100 |
 | 0x02000040 | SeqFLTR | 7 | 1 | Step 2–8 · PTTRN 1–8 · Speed 1–50 · RESO 0–10 |
-| 0x02000051 | Gt GEQ | 5 | ? | 160 −12–12 · 400 −12–12 · 800 −12–12 · 3.2k −12–12 · 6.4k −12–12 · 12k −12–12 · VOL 0–100 |
+| 0x02000051 | Gt GEQ | 5 | 2 | 160 −12–12 · 400 −12–12 · 800 −12–12 · 3.2k −12–12 · 6.4k −12–12 · 12k −12–12 · VOL 0–100 |
 | 0x02000054 | Gt GEQ 7 | 5 | 2 | 100 −12–12 · 200 −12–12 · 400 −12–12 · 800 −12–12 · 1.6k −12–12 · 3.2k −12–12 · 6.4k −12–12 · VOL 0–100 |
 | 0x02000061 | St Gt GEQ | 9 | ? | 160 −12–12 · 400 −12–12 · 800 −12–12 · 3.2k −12–12 · 6.4k −12–12 · 12k −12–12 · VOL 0–100 |
 | 0x02000070 | ParaEQ | 4 | 1 | FREQ 20 Hz–20 kHz (list) · Q 0.5–16 (list) · Gain −12–12 · VOL 0–100 |
@@ -168,7 +169,7 @@ G6; the module file of each id is in `effect_files.json`.
 | 0x03000050 | SweetDrv | 23 | 1 | Gain 0–100 · Tone 0–100 · Focus 0–100 · VOL 0–100 |
 | 0x03000060 | DYN Drive | 17 | 1 | Gain 0–100 · Tone 0–100 · Mode (COMBO, STACK) · VOL 0–100 |
 | 0x03000070 | RedCrunch | 14 | 1 | Gain 0–100 · Tone 0–100 · PRSNC 0–100 · VOL 0–100 |
-| 0x03000080 | MetalWRLD | 10 | ? | Gain 0–100 · Bass 0–100 · Treble 0–100 · VOL 0–100 |
+| 0x03000080 | MetalWRLD | 10 | 1 | Gain 0–100 · Bass 0–100 · Treble 0–100 · VOL 0–100 |
 | 0x03000090 | TB MK1.5 | 16 | 1 | ATTCK 0–100 · Tone 0–100 · Color (list) · VOL 0–100 |
 | 0x030000a0 | OctFuzz | 25 | 1 | Boost 0–100 · Color (list) · Tone 0–100 · VOL 0–100 |
 | 0x030000b0 | SpotBoost | 11 | 1 | Boost 0–100 · Bass −10–10 · Treble −10–10 · ON/OFF (LATCH, UnLATCH) |
@@ -256,7 +257,7 @@ Hi 0–100 · Lo 0–100.
 | 0x060000b8 | PolyShift | 21 | 1 | Shift (−24…24, not contiguous: see above) · Tone 0–100 · Wet 0–100 · Dry 0–100 |
 | 0x060000c0 | MonoPitch | 5 | 1 | Shift (−12…12, 24) · Fine −25–25 · Tone 0–10 · BAL 0–100 |
 | 0x060000d0 | HPS | 5 | 1 | Scale (−6, −5, −4, −3, −m, m, 3, 4, 5, 6) · Key (C … B) · Tone 0–10 · Mix 0–100 |
-| 0x060000e1 | Kick FLNG | 6 | ? | PreD 0–100 · Depth 0–100 · Rate 0–100 · ON/OFF (LATCH, UnLATCH) · RESO 0–100 · Mix 0–100 · RST-F 0–100 |
+| 0x060000e1 | Kick FLNG | 6 | 2 | PreD 0–100 · Depth 0–100 · Rate 0–100 · ON/OFF (LATCH, UnLATCH) · RESO 0–100 · Mix 0–100 · RST-F 0–100 |
 | 0x060000f0 | Slicer | 7 | 1 | PTTRN 1–20 · Speed 1–50 · THRSH 0–50 · VOL 0–100 |
 | 0x06000100 | CloneCho | 8 | 1 | Depth (list) · Rate 0–100 · Tone 0–100 · Mix 0–100 |
 | 0x06000110 | SuperCho | 7 | 1 | Depth 0–100 · Rate 0–100 · Tone 0–100 · Mix 0–100 |
@@ -294,7 +295,7 @@ Hi 0–100 · Lo 0–100.
 | 0x080000b0 | Pitch DLY | 7 | 1 | Pitch −12–12 · Time 1–2000 · F.B 0–100 · Mix 0–100 |
 | 0x080000c0 | SlapBackD | 11 | 1 | Time 1–300 · F.B 0–100 · Mix 0–100 · SubDv (list) |
 | 0x080000d1 | A-Pan DLY | 8 | ? | Time 1–1500 · F.B 0–100 · Mix 0–100 · Link (PAN-DLY, DLY-PAN) · Cycle (list) · Width 0–50 · Clip 0–10 |
-| 0x080000e1 | PhaseDly | 10 | ? | Time 1–2000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) · Color (4 STG, 8 STG, INV 4, INV 8) · Depth 0–100 · Rate 1–50 · Reso 0–100 |
+| 0x080000e1 | PhaseDly | 10 | 2 | Time 1–2000 · F.B 0–100 · Mix 0–100 · Tail (OFF, ON) · Color (4 STG, 8 STG, INV 4, INV 8) · Depth 0–100 · Rate 1–50 · Reso 0–100 |
 | 0x080000f1 | TapeEcho3 | 14 | ? | Gain 0–100 · Hi 0–100 · Lo 0–100 · VOL 0–100 · Time 10–1000 · F.B 0–100 · Mix 0–100 · RecLv 0–100 |
 | 0x08000100 | ICE Delay | 21 | 1 | INTVL (list, −OCT…2 OCT) · Time 60–1300 · F.B 0–100 · Mix 0–100 |
 | 0x08000110 | SlwAtkDly | 13 | 1 | Swell 1–50 · Time 1–1900 · F.B 0–100 · Mix 0–100 |

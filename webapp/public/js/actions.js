@@ -5,6 +5,7 @@
 import * as P from './g6-protocol.js';
 import { G6Midi, sleep } from './midi.js';
 import { buildChain, buildEditor } from './effect-chain.js';
+import * as D from './patch-draft.js';
 
 const PATCH_LIST_KEY = 'g6.patchList';
 const WAV_LOAD_UNCERTAIN_KEY = 'g6.wavLoadUncertain';
@@ -30,6 +31,9 @@ export class G6Actions {
     this.wavLoadTimeoutMs = WAV_LOAD_TIMEOUT_MS;
     this.wavLoadLingerMs = WAV_LOAD_LINGER_MS;
     this.looperListenMs = LOOPER_LISTEN_MS;
+    this.saveFile = () => {
+      throw new Error('Downloads are not available here.');
+    }; // set by the page: (fileName, bytes) => void
 
     this.registry = {
       connect: () => this.connect(),
@@ -46,6 +50,17 @@ export class G6Actions {
       // Live change of one parameter, sent once: the patch is not saved.
       'effect.setParam': (block, param, value) => this.#queued(() => this.#setParam(block, param, value)),
       'effect.reloadEffectList': () => this.#queued(() => this.#reloadEffectList()),
+      // Patch editor: a draft of the active patch, changed in the page only, then written to a slot.
+      'patchEditor.open': () => this.#queued(() => this.#openPatchEditor()),
+      'patchEditor.close': async () => this.store.set({ patchDraft: null }),
+      'patchEditor.move': async (uid, beforeUid) => this.#editDraft((d) => D.moveUnit(d, uid, beforeUid ?? null)),
+      'patchEditor.remove': async (uid) => this.#editDraft((d) => D.removeUnit(d, uid)),
+      'patchEditor.add': async (id, beforeUid) => this.#editDraft((d) => D.addUnit(d, id, this.effectList, beforeUid ?? null)),
+      'patchEditor.replace': async (uid, id) => this.#editDraft((d) => D.replaceUnit(d, uid, id, this.effectList)),
+      'patchEditor.rename': async (name) => this.#editDraft((d) => D.renameDraft(d, name)),
+      'patchEditor.download': async () => this.#downloadDraft(),
+      // Overwrites only with overwriteConfirmed, after downloading a backup of the slot.
+      'patchEditor.save': (slot, overwriteConfirmed) => this.#queued(() => this.#saveDraft(slot, overwriteConfirmed)),
       'rhythm.refresh': () => this.#queued(() => this.#readRhythmState()),
       'rhythm.start': () => this.#queued(() => this.#transport('start')),
       'rhythm.stop': () => this.#queued(() => this.#transport('stop')),
@@ -365,6 +380,94 @@ export class G6Actions {
     }
     this.effectList = records;
     writeJson(EFFECT_LIST_KEY, { readAt: Date.now(), records });
+  }
+
+  // ---------- patch editor ----------
+
+  async #openPatchEditor() {
+    if (!this.effectList) await this.#loadEffectList();
+    await this.#readActivePatchName();
+    if (!this.activePtcf) throw new Error('The active patch could not be read.');
+    const draft = D.draftFromPatch(this.activePtcf);
+    this.store.set({ editor: null, patchDraft: { ...draft, source: { slot: this.store.get().slot, name: draft.name } } });
+  }
+
+  async #editDraft(change) {
+    const draft = this.store.get().patchDraft;
+    if (!draft) throw new Error('The patch editor is not open.');
+    this.store.set({ patchDraft: change(draft) });
+  }
+
+  #draftFileName(draft, prefix = '') {
+    const safe = draft.name.trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'patch';
+    return `${prefix}${safe}.zptc`;
+  }
+
+  async #downloadDraft() {
+    const draft = this.store.get().patchDraft;
+    if (!draft) throw new Error('The patch editor is not open.');
+    this.saveFile(this.#draftFileName(draft), D.buildPatch(draft));
+  }
+
+  /**
+   * PC Mode: read the slot; if it holds a patch, write only with the user's confirmation and after downloading a
+   * backup of it. Then 56, 45 (data), 57, each sent once and confirmed, and a read back compared byte by byte.
+   * Leaves PC Mode in any case, then activates the slot.
+   */
+  async #saveDraft(slot, overwriteConfirmed) {
+    slot = Number(slot);
+    if (!P.isValidSlot(slot)) throw new Error(`Slot out of range (${P.SLOT_MIN}-${P.SLOT_MAX}). Nothing written.`);
+    const draft = this.store.get().patchDraft;
+    if (!draft) throw new Error('The patch editor is not open.');
+    const ptcf = D.buildPatch(draft);
+    const message = P.writeStoredPatchMsg(slot, ptcf);
+
+    let readBack = null;
+    let previous = null;
+    this.inPcMode = true;
+    this.store.set({ connection: 'busy', patchSaving: slot });
+    try {
+      if (!(await this.midi.request(P.MSG.enterPcMode, P.isOk, 1000))) throw new Error('The G6 did not enter PC Mode. Nothing written.');
+      if (!(await this.midi.request(P.MSG.editorMode, P.isOk, 1000))) throw new Error('The G6 does not respond. Nothing written.');
+      const old = await this.midi.request(P.readStoredPatchMsg(slot), (b) => P.isStoredPatchDump(b, slot), 1000);
+      if (!old) throw new Error(`No reply while reading slot ${slot}. Nothing written.`);
+      const oldPtcf = P.parseStoredPatch(old);
+      previous = P.ptcfName(oldPtcf);
+      if (previous !== P.EMPTY_PATCH_NAME) {
+        if (!overwriteConfirmed) {
+          throw new Error(`Slot ${slot} holds "${previous}": nothing written. Tick the overwrite confirmation to replace it.`);
+        }
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+        this.saveFile(this.#draftFileName({ name: previous }, `slot${slot}_backup_${stamp}_`), oldPtcf);
+      }
+      if (!(await this.midi.request(P.MSG.writeBegin, P.isOk, 1000))) throw new Error('No confirmation of the write start: nothing written.');
+      if (!(await this.midi.request(message, P.isOk, 2000))) {
+        throw new Error(`No confirmation of the patch data: slot ${slot} may be incomplete. Not resent.`);
+      }
+      if (!(await this.midi.request(P.MSG.writeEnd, P.isOk, 1000))) {
+        throw new Error(`No confirmation of the write end: check slot ${slot}. Not resent.`);
+      }
+      const back = await this.midi.request(P.readStoredPatchMsg(slot), (b) => P.isStoredPatchDump(b, slot), 1000);
+      readBack = back ? P.parseStoredPatch(back) : null;
+    } finally {
+      this.midi.sendSysex(P.MSG.exitPcMode);
+      await sleep(100);
+      this.inPcMode = false;
+      this.store.set({ patchSaving: null });
+      await this.#setupLiveSession().catch(() => {});
+      this.store.set({ connection: this.midi.attached ? 'connected' : 'disconnected' });
+    }
+
+    const identical = readBack !== null && readBack.length === ptcf.length && readBack.every((x, k) => x === ptcf[k]);
+    const list = { ...this.store.get().patchList, [slot]: P.ptcfName(readBack ?? ptcf) };
+    savePatchList(list);
+    this.store.set({ patchList: list });
+    if (!identical) {
+      throw new Error(`Slot ${slot} written, but the read back ${readBack ? 'differs from' : 'did not return'} the patch sent: check it on the G6.`);
+    }
+    await this.#selectSlot(slot);
+    const replaced = previous !== P.EMPTY_PATCH_NAME ? ` (replaced "${previous}": backup downloaded)` : '';
+    this.store.set({ patchDraft: null, notice: `"${draft.name}" saved to slot ${slot}${replaced}, read back identical, now active.` });
   }
 
   #setEffectOn(block, on) {

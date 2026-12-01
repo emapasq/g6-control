@@ -61,6 +61,39 @@ export function unpack7(bytes) {
   return out;
 }
 
+/** Zoom 7-bit packing (inverse of unpack7): groups of 7 bytes after a byte holding their high bits. */
+export function pack7(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i += 7) {
+    const group = bytes.slice(i, i + 7);
+    let high = 0;
+    group.forEach((x, j) => {
+      if (x & 0x80) high |= 1 << (6 - j);
+    });
+    out.push(high, ...group.map((x) => x & 0x7f));
+  }
+  return out;
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+/** Standard CRC-32 (as zlib.crc32). */
+export function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const x of bytes) c = CRC_TABLE[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** Patch CRC: crc32 ^ 0xFFFFFFFF as 5 × 7 bits, least significant first. */
+export function crc5(bytes) {
+  const crc = (crc32(bytes) ^ 0xffffffff) >>> 0;
+  return [0, 1, 2, 3, 4].map((k) => Math.floor(crc / 2 ** (7 * k)) & 0x7f);
+}
+
 /** Patch name stored in a PTCF block (bytes 26-35, ASCII). */
 export function ptcfName(ptcf) {
   return String.fromCharCode(...ptcf.slice(26, 36))
@@ -116,6 +149,8 @@ export const MSG = Object.freeze({
   looperPlay: [0x64, 0x20, 0x00, 0x5c, 0x00, 0x01, 0, 0, 0, 0],
   looperStop: [0x64, 0x20, 0x00, 0x5c, 0x01, 0x01, 0, 0, 0, 0],
   // On/off of the block selected with selectBlockMsg(): press, then release (like the on/off button in Guitar Lab).
+  writeBegin: [0x56],
+  writeEnd: [0x57],
   toggleEffectPress: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x01, 0, 0, 0, 0],
   toggleEffectRelease: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x00, 0, 0, 0, 0],
   // Effect list, PC Mode only: start (stateful), then one 64 05 per record until 64 07.
@@ -385,8 +420,42 @@ export function ptcfParamValues(ptcf, block, lastParam) {
 
 /** PTCF block of the reply to requestActivePatch, or null. */
 export function parseActivePatchPtcf(b) {
-  const ptcf = unpack7(b.slice(5, -5));
-  return String.fromCharCode(...ptcf.slice(0, 4)) === 'PTCF' ? ptcf : null;
+  const data = unpack7(b.slice(5, -5));
+  const length = (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
+  if (String.fromCharCode(...data.slice(0, 4)) !== 'PTCF' || length < 8 || length > data.length) return null;
+  return data.slice(0, length);
+}
+
+// ---------- stored patch write (PC Mode) ----------
+// 56 → OK, 45 00 00 BB 00 PP 00 28 06 <packed 808 bytes> <CRC> → OK, 57 → OK: listed as verified in COMMANDS.md.
+// It overwrites the slot: the app reads the slot first, keeps a backup and reads the slot back after writing.
+
+export const PATCH_SIZE = 808;
+const PACKED_PATCH_SIZE = 924;
+
+/** PTCF block of a .zptc file, checked: magic, length field equal to the size, at most 808 bytes. */
+export function checkPtcf(ptcf) {
+  const length = (ptcf[4] | (ptcf[5] << 8) | (ptcf[6] << 16) | (ptcf[7] << 24)) >>> 0;
+  if (String.fromCharCode(...ptcf.slice(0, 4)) !== 'PTCF') throw new Error('Not a PTCF patch (.zptc)');
+  if (length !== ptcf.length || length > PATCH_SIZE) throw new Error('Invalid PTCF length');
+}
+
+export function writeStoredPatchMsg(slot, ptcf) {
+  if (!isValidSlot(slot)) throw new RangeError(`Slot out of range: ${slot}`);
+  checkPtcf(ptcf);
+  const buffer = [...ptcf, ...Array(PATCH_SIZE - ptcf.length).fill(0)];
+  const { bank, pos } = slotToBankPos(slot);
+  return [0x45, 0, 0, bank, 0, pos, 0, PATCH_SIZE & 0x7f, PATCH_SIZE >> 7, ...pack7(buffer), ...crc5(buffer)];
+}
+
+/** PTCF block of a stored patch read (45 00 00 BB 00 PP 00 28 06 <packed> <CRC>), trimmed to its length. */
+export function parseStoredPatch(b) {
+  const data = unpack7(b.slice(9, -5));
+  const length = (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
+  if (String.fromCharCode(...data.slice(0, 4)) !== 'PTCF' || length < 8 || length > data.length) {
+    throw new Error('Patch dump without a valid PTCF block');
+  }
+  return data.slice(0, length);
 }
 
 export function readStoredPatchMsg(slot) {
@@ -427,9 +496,17 @@ const FIXED_MESSAGES = [
   MSG.toggleEffectPress,
   MSG.toggleEffectRelease,
   MSG.effectsListStart,
+  MSG.writeBegin,
+  MSG.writeEnd,
   MSG.effectsListNext,
   displayRequestMsg(),
 ];
+
+function isStoredPatchWrite(b) {
+  return b.length === 9 + PACKED_PATCH_SIZE + 5 && b[0] === 0x45 && b[1] === 0 && b[2] === 0 && b[3] < 60 &&
+    b[4] === 0 && b[5] < 4 && b[6] === 0 && b[7] === (PATCH_SIZE & 0x7f) && b[8] === PATCH_SIZE >> 7 &&
+    b.every((x) => x < 0x80);
+}
 
 function isEffectParamSetter(b) {
   return b.length === 10 && b[0] === 0x64 && b[1] === 0x20 && b[2] === 0x00 && isValidBlock(b[3]) &&
@@ -501,6 +578,7 @@ export function assertSafeToSend(body) {
     isRhythmSetter(body) ||
     isStoredPatchRead(body) ||
     isSelectBlock(body) ||
+    isStoredPatchWrite(body) ||
     isEffectParamSetter(body) ||
     isWavListRequest(body) ||
     isWavLoadRequest(body) ||

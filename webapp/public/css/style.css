@@ -326,3 +326,116 @@ footer { text-align: center; padding: 8px 24px 24px; }
 .fx-param label { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .fx-slider { width: 100%; accent-color: var(--fx, var(--accent)); }
 .fx-value { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
+
+/* Patch editor */
+.patch-name-row { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.patch-editor {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 24px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.patch-editor[open] { display: flex; flex-direction: column; gap: 16px; }
+.patch-editor::backdrop { background: rgba(0, 0, 0, 0.6); }
+.patch-editor .banner { margin: 0; }
+.pe-head { display: flex; align-items: center; gap: 12px; }
+.pe-head h2 { margin: 0; font-size: 20px; }
+.pe-head .btn { margin-left: auto; }
+.pe-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pe-row label, .pe-save > label { font-weight: 600; }
+#pe-name, #pe-slot {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+#pe-name { width: 16ch; font-weight: 700; }
+#pe-slot { width: 90px; }
+.pe-usage { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--muted); }
+.pe-usage.over { color: var(--bad); }
+
+.pe-cell, .pe-add {
+  position: relative;
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 22px 8px 8px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.pe-cell { background: var(--fx, #6b7177); color: var(--fx-text, #0f1113); border: 2px solid var(--fx, #6b7177); cursor: grab; }
+.pe-cell.off { background: transparent; color: var(--fx, var(--text)); }
+.pe-cell.selected { outline: 2px solid var(--text); outline-offset: 2px; }
+.pe-cell.dragging { opacity: 0.4; }
+.pe-cell.drop { outline: 2px dashed var(--text); outline-offset: 2px; }
+.pe-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.pe-add {
+  padding: 8px;
+  font: inherit;
+  font-size: 26px;
+  color: var(--muted);
+  background: transparent;
+  border: 2px dashed var(--border);
+  cursor: pointer;
+}
+.pe-add.selected, .pe-add:hover { color: var(--text); border-color: var(--text); }
+
+.pe-picker { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.pe-picker[hidden] { display: none; }
+.pe-picker-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
+.pe-categories { display: flex; flex-wrap: wrap; gap: 6px; }
+.pe-chip {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 2px solid var(--fx);
+  color: var(--fx);
+  background: transparent;
+  cursor: pointer;
+}
+.pe-chip.active { background: var(--fx); color: var(--fx-text, #0f1113); }
+.pe-effects { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; max-height: 220px; overflow: auto; }
+.pe-effect {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--fx);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.pe-effect small { font-weight: 500; color: var(--muted); }
+.pe-effect:hover:not(:disabled) { background: var(--fx); color: var(--fx-text, #0f1113); }
+.pe-effect:hover:not(:disabled) small { color: inherit; }
+.pe-effect:disabled { opacity: 0.35; cursor: not-allowed; }
+.pe-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pe-save .pe-overwrite, .pe-save .row { flex-basis: 100%; margin: 0; }

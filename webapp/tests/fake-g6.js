@@ -5,6 +5,7 @@ import { G6Midi } from '../public/js/midi.js';
 import { G6Actions } from '../public/js/actions.js';
 import { createStore, initialState } from '../public/js/store.js';
 import { EFFECT_FILES } from '../public/js/effect-files.js';
+import { unpack7 } from '../public/js/g6-protocol.js';
 
 const vectors = JSON.parse(readFileSync(new URL('../../protocol/test-vectors.json', import.meta.url)));
 const bytes = (hex) => hex.split(' ').map((x) => parseInt(x, 16));
@@ -118,6 +119,10 @@ export class FakeG6 {
     this.pcMode = false;
     this.effectListReads = 0; // 64 04 received
     this.listCursor = null;
+    this.slots = {}; // slot → PTCF bytes; missing = Empty
+    this.writeOk = true; // OK after the 45 data message
+    this.corruptReadBack = false;
+    this.writing = false;
     this.input = { name: 'ZOOM G6', state: 'connected', onmidimessage: null };
     this.output = { name: 'ZOOM G6', state: 'connected', send: (data) => this.receive(Array.from(data)) };
   }
@@ -134,6 +139,31 @@ export class FakeG6 {
     this.sent.push(data);
     const b = data.slice(4, -1);
     const pad = (s) => [...s].map((c) => c.charCodeAt(0)).concat(Array(64 - s.length).fill(0));
+    if (b[0] === 0x46) {
+      assert.equal(this.pcMode, true, 'stored read outside PC Mode');
+      const slot = b[3] * 4 + b[5] + 1;
+      let ptcf = this.slots[slot] ?? makePtcf('Empty', []);
+      if (this.corruptReadBack && this.written === slot) ptcf = ptcf.map((x, k) => (k === 30 ? x ^ 1 : x));
+      const buf = [...ptcf, ...Array(808 - ptcf.length).fill(0)];
+      this.sysex([0x45, 0, 0, b[3], 0, b[5], 0, 0x28, 0x06, ...pack7(buf), 0, 0, 0, 0, 0]);
+      return;
+    }
+    if (b[0] === 0x56 || b[0] === 0x57) {
+      assert.equal(this.pcMode, true, 'write outside PC Mode');
+      this.writing = b[0] === 0x56;
+      this.sysex([0x00, 0x00]);
+      return;
+    }
+    if (b[0] === 0x45) {
+      assert.equal(this.writing, true, '45 without 56');
+      const slot = b[3] * 4 + b[5] + 1;
+      const data = unpack7(b.slice(9, -5));
+      const length = data[4] | (data[5] << 8);
+      this.slots[slot] = data.slice(0, length);
+      this.written = slot;
+      if (this.writeOk) this.sysex([0x00, 0x00]);
+      return;
+    }
     if (b[0] === 0x50 || b[0] === 0x52) {
       if (b[0] === 0x52) this.pcMode = true;
       this.sysex([0x00, 0x00]);

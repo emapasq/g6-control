@@ -1,8 +1,9 @@
 // DOM binding: controls call named actions, the page renders from the store.
 
 import { toHex } from './midi.js';
-import { EMPTY_PATCH_NAME, RHYTHM_PATTERNS } from './g6-protocol.js';
-import { CATEGORY_LABELS } from './effect-chain.js';
+import { EMPTY_PATCH_NAME, RHYTHM_PATTERNS, isValidSlot } from './g6-protocol.js';
+import { CATEGORY_LABELS, effectCategory } from './effect-chain.js';
+import * as D from './patch-draft.js';
 
 const MAX_LOG_LINES = 200;
 const SLIDER_DEBOUNCE_MS = 200;
@@ -113,9 +114,12 @@ export function bindUi({ actions, store, midi }) {
     else run('chain.refresh');
   });
 
-  // Keyboard shortcuts (ignored while typing in a field)
+  bindPatchEditor({ actions, store, run });
+
+  // Keyboard shortcuts (ignored while typing in a field or while the patch editor is open)
   document.addEventListener('keydown', (event) => {
     if (event.target.closest('input, select, textarea') || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (store.get().patchDraft) return;
     const step = event.shiftKey ? 5 : 1;
     const keyActions = {
       ArrowLeft: ['patch.previous'],
@@ -365,6 +369,215 @@ function renderEditor(state, run) {
     rows.push(none);
   }
   panel.replaceChildren(head, ...rows, foot);
+}
+
+// ---------- patch editor (dialog) ----------
+
+const PICKER_CATEGORIES = ['dynamics', 'filter', 'drive', 'amp', 'cabinet', 'modulation', 'sfx', 'delay', 'reverb', 'pedal', 'loop'];
+
+function bindPatchEditor({ actions, store, run }) {
+  const $ = (id) => document.getElementById(id);
+  const dialog = $('patch-editor');
+  let picker = null; // { mode: 'add' | 'replace', uid, category }
+  let renderedKey = null;
+  let dragged = null;
+
+  const closePicker = () => {
+    picker = null;
+    render(store.get(), true);
+  };
+  $('pe-picker-close').addEventListener('click', closePicker);
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault(); // Esc: close through the action, so the state stays in sync
+    run('patchEditor.close');
+  });
+  $('pe-name').addEventListener('change', (event) => run('patchEditor.rename', event.target.value));
+  $('pe-slot').addEventListener('input', () => render(store.get(), true));
+  $('pe-save-btn').addEventListener('click', () => {
+    const confirmed = $('pe-overwrite').checked;
+    $('pe-overwrite').checked = false;
+    run('patchEditor.save', Number($('pe-slot').value), confirmed);
+  });
+
+  function suggestSlot(state) {
+    const list = state.patchList;
+    const free = Object.keys(list).map(Number).filter((slot) => list[slot] === EMPTY_PATCH_NAME).sort((a, b) => a - b);
+    return free[0] ?? '';
+  }
+
+  function render(state, force = false) {
+    const draft = state.patchDraft;
+    if (!draft) {
+      picker = null;
+      if (dialog.open) dialog.close();
+      renderedKey = null;
+      return;
+    }
+    const busy = state.connection !== 'connected';
+    const key = JSON.stringify([draft, picker, busy, state.patchSaving, state.patchList, state.error, state.notice]);
+    if (!force && key === renderedKey && dialog.open) return;
+    renderedKey = key;
+    if (!dialog.open) {
+      $('pe-slot').value = suggestSlot(state);
+      $('pe-overwrite').checked = false;
+      dialog.showModal();
+    }
+
+    // The page banners are behind the modal dialog: show them here too
+    showBanner($('pe-error'), state.error);
+    showBanner($('pe-notice'), state.notice);
+    $('pe-source').textContent = draft.source?.slot ? `from slot ${draft.source.slot} · "${draft.source.name}"` : '';
+    if (document.activeElement !== $('pe-name')) $('pe-name').value = draft.name;
+    const { positions, load } = D.usage(draft);
+    $('pe-usage').textContent = `Positions ${positions}/${D.MAX_POSITIONS} · Processor ${load === null ? '?' : `${load}%`}`;
+    $('pe-usage').classList.toggle('over', positions > D.MAX_POSITIONS || (load ?? 0) > D.MAX_LOAD);
+
+    // Draft chain
+    const cells = draft.units.map((unit) => {
+      const info = D.effectInfo(unit.id);
+      const category = info?.ir ? 'cabinet' : effectCategory(unit.id);
+      const cell = document.createElement('div');
+      cell.className = 'pe-cell';
+      cell.style.gridColumn = `span ${unit.span}`;
+      cell.dataset.category = category;
+      cell.draggable = true;
+      if (picker?.mode === 'replace' && picker.uid === unit.uid) cell.classList.add('selected');
+      const on = (unit.edtb[0] & 1) === 1;
+      cell.classList.toggle('off', !on);
+      const name = document.createElement('span');
+      name.className = 'pe-name';
+      name.textContent = info?.name ?? `0x${unit.id.toString(16)}`;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'pe-remove';
+      remove.textContent = '✕';
+      remove.title = `Remove ${name.textContent}`;
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        picker = null;
+        run('patchEditor.remove', unit.uid);
+      });
+      cell.append(name, remove);
+      cell.title = `${name.textContent}: drag to move, click to replace`;
+      cell.addEventListener('click', () => {
+        picker = { mode: 'replace', uid: unit.uid, category: picker?.category ?? category };
+        render(store.get(), true);
+      });
+      cell.addEventListener('dragstart', (event) => {
+        dragged = unit.uid;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(unit.uid));
+        cell.classList.add('dragging');
+      });
+      cell.addEventListener('dragend', () => {
+        dragged = null;
+        cell.classList.remove('dragging');
+      });
+      cell.addEventListener('dragover', (event) => {
+        if (dragged !== null && dragged !== unit.uid) {
+          event.preventDefault();
+          cell.classList.add('drop');
+        }
+      });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drop'));
+      cell.addEventListener('drop', (event) => {
+        event.preventDefault();
+        cell.classList.remove('drop');
+        if (dragged === null || dragged === unit.uid) return;
+        // Dropped on a box: it takes that box's place (after it when moving right, before it when moving left)
+        const order = draft.units.map((u) => u.uid);
+        const from = order.indexOf(dragged);
+        const to = order.indexOf(unit.uid);
+        const before = from < to ? order[to + 1] ?? null : unit.uid;
+        run('patchEditor.move', dragged, before);
+      });
+      return cell;
+    });
+    if (positions < D.MAX_POSITIONS) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'pe-add';
+      add.textContent = '+';
+      add.title = 'Add an effect at the end (or drop a box here to move it to the end)';
+      add.classList.toggle('selected', picker?.mode === 'add');
+      add.addEventListener('click', () => {
+        picker = { mode: 'add', uid: null, category: picker?.category ?? 'drive' };
+        render(store.get(), true);
+      });
+      add.addEventListener('dragover', (event) => {
+        if (dragged !== null) event.preventDefault();
+      });
+      add.addEventListener('drop', (event) => {
+        event.preventDefault();
+        if (dragged !== null) run('patchEditor.move', dragged, null);
+      });
+      cells.push(add);
+    }
+    $('pe-chain').replaceChildren(...cells);
+
+    // Effect picker: category, then effect; what does not fit is disabled with the reason
+    $('pe-picker').hidden = !picker;
+    if (picker) {
+      const target = picker.mode === 'replace' ? draft.units.find((u) => u.uid === picker.uid) : null;
+      $('pe-picker-title').textContent = target
+        ? `Replace ${D.effectInfo(target.id)?.name ?? 'effect'} with:`
+        : 'Add at the end:';
+      $('pe-categories').replaceChildren(
+        ...PICKER_CATEGORIES.map((category) => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'pe-chip';
+          chip.dataset.category = category;
+          chip.classList.toggle('active', picker.category === category);
+          chip.textContent = CATEGORY_LABELS[category];
+          chip.addEventListener('click', () => {
+            picker = { ...picker, category };
+            render(store.get(), true);
+          });
+          return chip;
+        }),
+      );
+      $('pe-effects').replaceChildren(
+        ...D.pickableEffects()
+          .filter((e) => e.category === picker.category)
+          .map((effect) => {
+            const check = D.canPlace(draft, effect.id, actions.effectList, target?.uid ?? null);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'pe-effect';
+            button.dataset.category = effect.category;
+            button.disabled = busy || !check.ok;
+            button.textContent = effect.name;
+            const meta = document.createElement('small');
+            meta.textContent = `${effect.load}%${effect.blocks === 2 ? ' · 2 pos' : ''}`;
+            button.append(meta);
+            button.title = check.ok ? `${effect.name}: ${effect.load}% of the processor` : `${effect.name}: ${check.reason}`;
+            button.addEventListener('click', () => {
+              const mode = picker;
+              picker = null;
+              if (mode.mode === 'replace') run('patchEditor.replace', mode.uid, effect.id);
+              else run('patchEditor.add', effect.id, null);
+            });
+            return button;
+          }),
+      );
+    }
+
+    // Save
+    const slot = Number($('pe-slot').value);
+    const known = state.patchList[slot];
+    $('pe-slot-info').textContent = !isValidSlot(slot)
+      ? 'Choose a slot (1-240)'
+      : known === undefined
+        ? 'Not in the loaded patch list: it is read before writing'
+        : known === EMPTY_PATCH_NAME
+          ? 'Free slot'
+          : `Holds "${known}"`;
+    $('pe-save-btn').disabled = busy || state.patchSaving !== null || !isValidSlot(slot) || draft.units.length === 0;
+    $('pe-save-btn').textContent = state.patchSaving !== null ? `Writing slot ${state.patchSaving}…` : 'Save to slot';
+  }
+
+  store.subscribe((state) => render(state));
 }
 
 const formatGb = (bytes) => `${(bytes / 1e9).toFixed(2)} GB`;
