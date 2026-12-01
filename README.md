@@ -3,15 +3,16 @@
 Tools to control a **Zoom G6** multi-effects processor from a computer over USB MIDI:
 
 - **`webapp/`** — a browser control panel (Chrome, Web MIDI): patch selection, the effect chain of the active patch with
-  on/off and parameter editing, a patch editor (move, add, replace
-  and remove effects, then save to a slot), drum machine start/stop,
-  tempo, pattern, volume and count, SD card information, loading WAV files into the Looper, a gated Looper play/stop and
-  the Looper settings (volume, STOP MODE, POSITION).
+  on/off and parameter editing, a patch editor (move, add, replace and remove effects, then save to a slot), drum
+  machine start/stop, tempo, pattern, volume and count, SD card information, loading WAV files into the Looper, a gated
+  Looper play/stop and the Looper settings (volume, STOP MODE, POSITION).
 - **`mcp-server/`** — an MCP server that lets an AI assistant control the G6: stored patches (read, write with backup),
   live editing of the active patch, drum machine, tuner, SD card information, WAV loading, a gated Looper play/stop and
   the Looper settings. Ask the assistant for a patch in the style you want and it builds it and writes it to a free
   slot (see [`mcp-server/README.md`](mcp-server/README.md#using-it-to-generate-patches)).
 - **`protocol/`** — the list of known commands and shared test frames.
+
+![The web app: active patch with its effect chain, and the drum machine](docs/images/webapp.png)
 
 **New here?** Follow the step-by-step guides: [web app](docs/HOWTO-webapp.md) · [MCP server](docs/HOWTO-mcp.md).
 
