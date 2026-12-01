@@ -4,11 +4,13 @@
 
 import * as P from './g6-protocol.js';
 import { G6Midi, sleep } from './midi.js';
-import { buildChain } from './effect-chain.js';
+import { buildChain, buildEditor } from './effect-chain.js';
 
 const PATCH_LIST_KEY = 'g6.patchList';
 const WAV_LOAD_UNCERTAIN_KEY = 'g6.wavLoadUncertain';
 const LOOPER_KEY = 'g6.looper';
+const EFFECT_LIST_KEY = 'g6.effectList'; // ranges of the effect modules installed on the G6
+const EFFECT_LIST_MAX_RECORDS = 1000;
 const LOOPER_LISTEN_MS = 1000; // Looper notifications after play/stop (nothing is waited for)
 const CONFIRM_TIMEOUT_MS = 1000;
 const TOGGLE_CONFIRM_TIMEOUT_MS = 1500;
@@ -23,6 +25,8 @@ export class G6Actions {
     this.wantConnected = false;
     this.inPcMode = false;
     this.activeEffectIds = null; // effect ids of the active patch, from the last 64 13 dump
+    this.activePtcf = null; // the active patch itself (live values, verified on the device)
+    this.lastDisplay = null; // last display read (64 02), parsed
     this.wavLoadTimeoutMs = WAV_LOAD_TIMEOUT_MS;
     this.wavLoadLingerMs = WAV_LOAD_LINGER_MS;
     this.looperListenMs = LOOPER_LISTEN_MS;
@@ -37,6 +41,11 @@ export class G6Actions {
       'chain.refresh': () => this.#queued(() => this.#readChain()),
       // Live change, like the on/off button in Guitar Lab: the patch is not saved.
       'effect.toggle': (block) => this.#queued(() => this.#toggleEffect(block)),
+      'effect.openEditor': (block) => this.#queued(() => this.#openEditor(block)),
+      'effect.closeEditor': async () => this.store.set({ editor: null }),
+      // Live change of one parameter, sent once: the patch is not saved.
+      'effect.setParam': (block, param, value) => this.#queued(() => this.#setParam(block, param, value)),
+      'effect.reloadEffectList': () => this.#queued(() => this.#reloadEffectList()),
       'rhythm.refresh': () => this.#queued(() => this.#readRhythmState()),
       'rhythm.start': () => this.#queued(() => this.#transport('start')),
       'rhythm.stop': () => this.#queued(() => this.#transport('stop')),
@@ -63,6 +72,7 @@ export class G6Actions {
     midi.addEventListener('message', (e) => this.#onDeviceMessage(e.detail.body));
     midi.addEventListener('ports', (e) => this.#onPorts(e.detail.present));
     this.store.set({ patchList: loadPatchList() });
+    this.effectList = readJson(EFFECT_LIST_KEY)?.records ?? null; // module file → { param: { max, default } }
     this.#updateStorage({ loadUncertain: readJson(WAV_LOAD_UNCERTAIN_KEY) });
     const looper = readJson(LOOPER_KEY) || {};
     // The play permission is never restored from storage: a reload always needs a new confirmation.
@@ -141,6 +151,7 @@ export class G6Actions {
     const dump = await this.midi.request(P.MSG.requestActivePatch, P.isActivePatchDump, 1500);
     this.midi.sendSysex(P.MSG.hostAck);
     this.activeEffectIds = dump ? P.parseActivePatchEffectIds(dump) : null;
+    this.activePtcf = dump ? P.parseActivePatchPtcf(dump) : null;
     return dump ? P.parseActivePatchName(dump) : null;
   }
 
@@ -159,7 +170,7 @@ export class G6Actions {
   async #refreshPatch() {
     const slot = await this.#readActiveSlot();
     const name = await this.#readActivePatchName();
-    this.store.set({ slot, patchName: name ?? '?' });
+    this.store.set({ slot, patchName: name ?? '?', editor: null });
     await this.#readChain();
   }
 
@@ -169,7 +180,7 @@ export class G6Actions {
     for (const message of P.patchSelectMessages(slot)) this.midi.sendChannel(message);
     await sleep(400);
     const name = await this.#readActivePatchName();
-    this.store.set({ slot, patchName: name ?? '?' });
+    this.store.set({ slot, patchName: name ?? '?', editor: null });
     await this.#readChain();
   }
 
@@ -225,7 +236,8 @@ export class G6Actions {
       this.store.set({ chain: null, notice: 'No reply to the display request: effect chain not shown.' });
       return false;
     }
-    this.store.set({ chain: buildChain(P.parseDisplay(reply), this.activeEffectIds) });
+    this.lastDisplay = P.parseDisplay(reply);
+    this.store.set({ chain: buildChain(this.lastDisplay, this.activeEffectIds) });
     return true;
   }
 
@@ -258,6 +270,101 @@ export class G6Actions {
     } finally {
       this.store.set({ chainPending: null });
     }
+  }
+
+  // ---------- effect parameters ----------
+
+  /** Open the parameters of one effect: effect list (read once, PC Mode), then a fresh patch dump and display. */
+  async #openEditor(block) {
+    block = Number(block);
+    if (!P.isValidBlock(block)) throw new Error(`Block out of range (${P.BLOCK_MIN}-${P.BLOCK_MAX}).`);
+    if (!this.effectList) await this.#loadEffectList();
+    await this.#refreshEditor(block);
+  }
+
+  /** Read the active patch and the display again, and rebuild the editor of `block`. */
+  async #refreshEditor(block) {
+    await this.#readActivePatchName();
+    if (!(await this.#readChain())) throw new Error('Effect chain not readable.');
+    const unit = this.store.get().chain.find((u) => u.block === block);
+    if (!unit || unit.empty) {
+      this.store.set({ editor: null });
+      throw new Error(`Block ${block + 1}: no effect to edit.`);
+    }
+    this.store.set({ editor: buildEditor(unit, this.lastDisplay, this.activePtcf, this.activeEffectIds, this.effectList) });
+  }
+
+  /** One setter, sent once, checked against the range read from the G6; then the editor is read again. */
+  async #setParam(block, param, value) {
+    [block, param, value] = [block, param, value].map(Number);
+    const editor = this.store.get().editor;
+    const entry = editor && editor.block === block ? editor.params.find((p) => p.param === param) : null;
+    if (!entry) throw new Error('This parameter is not open in the editor: nothing sent.');
+    if (!entry.editable) throw new Error(`${entry.label}: range unknown, read-only. Nothing sent.`);
+    if (!Number.isInteger(value) || value < 0 || value > entry.max) {
+      throw new Error(`${entry.label}: raw value must be between 0 and ${entry.max}. Nothing sent.`);
+    }
+    this.store.set({ editorPending: param });
+    try {
+      const confirmation = this.midi.waitFor((bytes) => {
+        const change = P.parseEffectParamConfirmation(P.bodyOf(bytes));
+        return Boolean(change && change.block === block && change.param === param);
+      }, CONFIRM_TIMEOUT_MS * 1.5);
+      this.midi.sendSysex(P.selectBlockMsg(block));
+      this.midi.sendSysex(P.effectParamMsg(block, param, value));
+      const confirmed = await confirmation;
+      await this.#refreshEditor(block);
+      if (!confirmed) {
+        this.store.set({
+          notice: `${editor.name} ${entry.label}: no confirmation from the G6 (this happens when the value was already set; not resent).`,
+        });
+      }
+    } finally {
+      this.store.set({ editorPending: null });
+    }
+  }
+
+  async #reloadEffectList() {
+    const block = this.store.get().editor?.block;
+    await this.#loadEffectList();
+    if (block !== undefined) await this.#refreshEditor(block);
+  }
+
+  /**
+   * Read-only, PC Mode for a few seconds: 64 04, then one 64 05 at a time until 64 07. Stored in the browser and
+   * read again only on request. Leaves PC Mode and restores the live session in any case.
+   */
+  async #loadEffectList() {
+    const records = {};
+    this.inPcMode = true;
+    this.store.set({ connection: 'busy', effectListProgress: 0 });
+    try {
+      if (!(await this.midi.request(P.MSG.enterPcMode, P.isOk, 1000))) throw new Error('The G6 did not enter PC Mode.');
+      if (!(await this.midi.request(P.MSG.editorMode, P.isOk, 1000))) throw new Error('The G6 does not respond.');
+      if (!(await this.midi.request(P.MSG.effectsListStart, P.isOk, 1000))) throw new Error('The G6 did not start the effect list.');
+      for (let count = 0; ; count++) {
+        if (count >= EFFECT_LIST_MAX_RECORDS) throw new Error('Effect list too long: stopped.');
+        const frame = await this.midi.requestFrame(
+          P.MSG.effectsListNext,
+          (f) => P.isEffectRecordFrame(f) || P.isEffectsEndFrame(f),
+          1000,
+        );
+        if (!frame) throw new Error('Timeout while reading the effect list.');
+        if (P.isEffectsEndFrame(frame)) break;
+        const { file, params } = P.parseEffectRecord(frame);
+        records[file] = params;
+        if (count % 10 === 0) this.store.set({ effectListProgress: count });
+      }
+    } finally {
+      this.midi.sendSysex(P.MSG.exitPcMode);
+      await sleep(100);
+      this.inPcMode = false;
+      this.store.set({ effectListProgress: null });
+      await this.#setupLiveSession().catch(() => {});
+      this.store.set({ connection: this.midi.attached ? 'connected' : 'disconnected' });
+    }
+    this.effectList = records;
+    writeJson(EFFECT_LIST_KEY, { readAt: Date.now(), records });
   }
 
   #setEffectOn(block, on) {
@@ -585,7 +692,7 @@ export class G6Actions {
     }
     const slot = P.parsePatchChanged(body);
     if (slot !== null) {
-      this.store.set({ slot, patchName: '…', chain: null });
+      this.store.set({ slot, patchName: '…', chain: null, editor: null });
       this.midi
         .run(async () => {
           await sleep(50);

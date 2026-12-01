@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { G6Midi } from '../public/js/midi.js';
 import { G6Actions } from '../public/js/actions.js';
 import { createStore, initialState } from '../public/js/store.js';
+import { EFFECT_FILES } from '../public/js/effect-files.js';
 
 const vectors = JSON.parse(readFileSync(new URL('../../protocol/test-vectors.json', import.meta.url)));
 const bytes = (hex) => hex.split(' ').map((x) => parseInt(x, 16));
@@ -22,16 +23,43 @@ export function pack7(data) {
   return out;
 }
 
-/** PTCF block with a name and the effect ids of the chain (layout of protocol/COMMANDS.md). */
-export function makePtcf(name, ids) {
-  const size = 100 + 28 * ids.length;
+/**
+ * PTCF block (layout of mcp-server/g6_mcp/data/patch_format.md): name, chain ids, empty texts, EDTB entries with
+ * on/off, id and raw parameter values ({ protocolParam: raw }, parameter 2 first: 12 bits up to 6, then 8 bits), PRM2.
+ */
+export function makePtcf(name, ids, entries = []) {
+  const n = ids.length;
+  const size = 100 + 28 * n;
   const data = Array(size).fill(0);
   const u32 = (offset, v) => [0, 1, 2, 3].forEach((k) => (data[offset + k] = (v >>> (8 * k)) & 0xff));
-  [...'PTCF'].forEach((c, k) => (data[k] = c.charCodeAt(0)));
+  const tag = (offset, text) => [...text].forEach((c, k) => (data[offset + k] = c.charCodeAt(0)));
+  tag(0, 'PTCF');
   u32(4, size);
-  u32(12, ids.length);
-  [...name.padEnd(10)].forEach((c, k) => (data[26 + k] = c.charCodeAt(0)));
+  u32(8, 2);
+  u32(12, n);
+  u32(16, 0x1000);
+  tag(26, name.padEnd(10));
   ids.forEach((id, k) => u32(0x24 + 4 * k, id));
+  let at = 0x24 + 4 * n;
+  tag(at, 'TXJ1');
+  tag(at + 8, 'TXE1');
+  at += 16;
+  tag(at, 'EDTB');
+  u32(at + 4, 24 * n);
+  ids.forEach((id, k) => {
+    const entry = entries[k] ?? {};
+    let bits = BigInt(entry.on ? 1 : 0) | (BigInt(id & 0x1fffffff) << 1n);
+    let offset = 30n;
+    for (let param = 2; offset < 192n; param++) {
+      const width = param <= 6 ? 12n : 8n;
+      bits |= (BigInt(entry.params?.[param] ?? 0) & ((1n << width) - 1n)) << offset;
+      offset += width;
+    }
+    for (let b = 0; b < 24; b++) data[at + 8 + 24 * k + b] = Number((bits >> BigInt(8 * b)) & 0xffn);
+  });
+  at += 8 + 24 * n;
+  tag(at, 'PRM2');
+  u32(at + 4, 32);
   return data;
 }
 
@@ -41,8 +69,15 @@ export function makePtcf(name, ids) {
  */
 export const CHAIN = [
   { name: 'ZNR', id: 0x01000040, on: true },
-  { name: 'TS Drive', id: 0x03000010, on: false },
-  { name: 'MS 800', id: 0x04000012, on: true },
+  {
+    name: 'TS Drive', id: 0x03000010, on: false,
+    params: { 2: ['Gain', 50], 3: ['Boost', 0, ['OFF', 'ON']], 4: ['Tone', 50], 5: ['VOL', 80] },
+  },
+  {
+    // Page 2 is set on this block with parameter + 4 (6-8) and shown on block 3 as parameters 2-4.
+    name: 'MS 800', id: 0x04000012, on: true,
+    params: { 2: ['GAIN', 70], 3: ['BASS', 50], 4: ['MIDDLE', 60], 5: ['TREBLE', 55], 6: ['PRESENCE', 40], 7: ['VOLUME', 90], 8: ['INPUT', 1, ['LO', 'HI']] },
+  },
   { name: 'MS 800', id: 0x00000001 },
   { name: 'MS4x12', id: 0x05000010, on: true },
   { name: 'AnalogDly', id: 0x08000020, on: true },
@@ -80,6 +115,9 @@ export class FakeG6 {
     this.selectedBlock = null;
     this.silentToggle = false; // no confirmation after a toggle press
     this.patchName = 'TestPatch';
+    this.pcMode = false;
+    this.effectListReads = 0; // 64 04 received
+    this.listCursor = null;
     this.input = { name: 'ZOOM G6', state: 'connected', onmidimessage: null };
     this.output = { name: 'ZOOM G6', state: 'connected', send: (data) => this.receive(Array.from(data)) };
   }
@@ -96,8 +134,32 @@ export class FakeG6 {
     this.sent.push(data);
     const b = data.slice(4, -1);
     const pad = (s) => [...s].map((c) => c.charCodeAt(0)).concat(Array(64 - s.length).fill(0));
-    if (b[0] === 0x64 && b[1] === 0x13) {
-      const ptcf = makePtcf(this.patchName, this.chain.map((u) => u.id));
+    if (b[0] === 0x50 || b[0] === 0x52) {
+      if (b[0] === 0x52) this.pcMode = true;
+      this.sysex([0x00, 0x00]);
+    } else if (b[0] === 0x53) this.pcMode = false;
+    else if (b[0] === 0x64 && b[1] === 0x04) {
+      assert.equal(this.pcMode, true, 'effect list outside PC Mode');
+      this.effectListReads++;
+      this.listCursor = 0;
+      this.sysex([0x00, 0x00]);
+    } else if (b[0] === 0x64 && b[1] === 0x05) {
+      const records = this.effectRecords();
+      if (this.listCursor < records.length) this.emit(records[this.listCursor++]);
+      else this.sysex([0x64, 0x07]);
+    } else if (b[0] === 0x64 && b[1] === 0x20 && b[2] === 0x00 && b[3] <= 8 && b[4] >= 2) {
+      const unit = this.chain[b[3]];
+      const value = b[5] | (b[6] << 7);
+      const current = unit.params?.[b[4]];
+      if (!current || current[1] === value) return; // the G6 does not confirm a value that is already set
+      current[1] = value;
+      this.sysex([0x64, 0x20, 0x01, b[3], b[4], ...b.slice(5)]);
+    } else if (b[0] === 0x64 && b[1] === 0x13) {
+      const entries = this.chain.map((u) => ({
+        on: u.on,
+        params: Object.fromEntries(Object.entries(u.params ?? {}).map(([p, [, raw]]) => [p, raw])),
+      }));
+      const ptcf = makePtcf(this.patchName, this.chain.map((u) => u.id), entries);
       this.sysex([0x64, 0x12, 0x01, 0x28, 0x06, ...pack7(ptcf), 0, 0, 0, 0, 0]);
     } else if (b[0] === 0x64 && b[1] === 0x02) this.sysex(this.displayReply());
     else if (b[0] === 0x64 && b[1] === 0x20 && b[3] === 0x64 && b[4] === 0x01) this.selectedBlock = b[5];
@@ -159,8 +221,38 @@ export class FakeG6 {
       if (!unit.name) return;
       if (unit.id !== 1) body.push(block, 0, 0, 0, ...text(unit.on ? '1' : '0'));
       body.push(block, 1, 0, 0, ...text(unit.name));
+      // Parameters: label and shown value; page 2 of an amp shows the first block's parameters 6+ as 2+
+      const owner = unit.id === 1 ? this.chain[block - 1] : unit;
+      const offset = unit.id === 1 ? 4 : 0;
+      for (let shown = 2; shown <= 5; shown++) {
+        const entry = owner.params?.[shown + offset];
+        if (!entry) continue;
+        const [label, raw, list] = entry;
+        body.push(block, shown, 1, 0, ...text(label));
+        body.push(block, shown, 0, 0, ...text(list ? list[raw] : String(raw)));
+      }
     });
     return body;
+  }
+
+  /** 64 06 records of the effect list: one per module, maxima from the simulated chain (100, lists: length - 1). */
+  effectRecords() {
+    const ids = [0x01000040, 0x03000010, 0x04000012, 0x05000010];
+    return ids.map((id) => {
+      const file = EFFECT_FILES[id];
+      const unit = CHAIN.find((u) => u.id === id);
+      const params = Object.entries(unit.params ?? {});
+      const n = params.length + 2;
+      const name = [...file].map((c) => c.charCodeAt(0)).concat(Array(13 - file.length).fill(0));
+      const records = [[1, 0, 0, 0]]; // parameter 0 (on/off)
+      for (const [, [, , list]] of params) records.push([list ? list.length - 1 : 100, 0, 0, 0]);
+      const body = [0x64, 0x06, ...name, ...Array(36 - 19).fill(0), n];
+      const head = [0xf0, 0x52, 0x00, 0x6e];
+      const frame = [...head, ...body];
+      for (const r of records) frame.push(r[0] & 0x7f, r[0] >> 7, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+      frame.push(0xf7);
+      return frame;
+    });
   }
 
   /** An effect switched with a foot switch: the G6 only notifies that block BB changed (value always 1). */

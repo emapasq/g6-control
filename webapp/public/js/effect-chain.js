@@ -2,7 +2,8 @@
 // Names and on/off come from the display read (64 02); categories and two-block effects from the effect ids in the
 // active patch dump (64 13). The first byte of an effect id is its category, as in the G6 effect list.
 
-import { AMP_SECOND_HALF_ID, BLOCK_MAX } from './g6-protocol.js';
+import { AMP_PAGE2_OFFSET, AMP_SECOND_HALF_ID, BLOCK_MAX, ptcfParamValues } from './g6-protocol.js';
+import { EFFECT_FILES } from './effect-files.js';
 
 export const EMPTY_BLOCK_NAME = 'Bypass';
 
@@ -75,4 +76,45 @@ export function buildChain(display, ids = null) {
     });
   }
   return units;
+}
+
+/**
+ * Parameter editor of one chain unit: { block, name, category, file, problem, params }.
+ * params: { key, label, text, param, raw, max } in display order; `param` is the protocol parameter on `block`
+ * (page 2 of a two-block effect is set on the first block with parameter + 4). Ranges come from the effect list read
+ * from the device (`catalog`: module file → { param: { max, default } }); current raw values from the EDTB entry of
+ * the active patch (live values, verified on the device).
+ */
+export function buildEditor(unit, display, ptcf, ids, catalog) {
+  const editor = { block: unit.block, name: unit.name, category: unit.category, file: null, problem: null, params: [] };
+  const id = ids ? ids[unit.block] : undefined;
+  editor.file = EFFECT_FILES[id] ?? null;
+  const ranges = editor.file ? catalog?.[editor.file] : null;
+  if (!editor.file) editor.problem = 'This effect is not in the module table: its parameters cannot be checked, so they are read-only.';
+  else if (!ranges) editor.problem = `${editor.file} is not in the effect list read from the G6: re-read the effect list.`;
+
+  const pages = unit.span === 2 ? [0, 1] : [0];
+  const entries = [];
+  for (const page of pages) {
+    const shown = display?.[unit.block + page] ?? {};
+    for (const key of Object.keys(shown).map(Number).filter((p) => p >= 2).sort((a, b) => a - b)) {
+      if (!shown[key].label) continue;
+      entries.push({ page, key, label: shown[key].label, text: shown[key].value ?? '', param: key + page * AMP_PAGE2_OFFSET });
+    }
+  }
+  const lastParam = Math.max(1, ...entries.map((e) => e.param));
+  let values = {};
+  try {
+    values = ptcf ? ptcfParamValues(ptcf, unit.block, lastParam) : {};
+  } catch {
+    values = {};
+  }
+  editor.params = entries.map((e) => {
+    const raw = values[e.param] ?? null;
+    const max = ranges?.[e.param]?.max ?? null;
+    // Editable only with a known range and a current value inside it
+    const editable = raw !== null && max !== null && raw <= max;
+    return { key: `${e.page}:${e.key}`, label: e.label, text: e.text, param: e.param, raw, max, editable };
+  });
+  return editor;
 }

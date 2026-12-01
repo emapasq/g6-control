@@ -226,10 +226,32 @@ footer { text-align: center; padding: 8px 24px 24px; }
 .chain { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .chain-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
+.fx-cell { position: relative; display: flex; min-width: 0; }
+.fx-cell.editing .fx { outline: 2px solid var(--text); outline-offset: 2px; }
+.fx-edit {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.45);
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.fx-edit:hover:not(:disabled) { background: rgba(0, 0, 0, 0.7); }
+.fx-edit:disabled { opacity: 0.35; cursor: default; }
+
 .fx {
   --fx: #6b7177;
   --fx-text: #0f1113;
   position: relative;
+  flex: 1;
+  min-width: 0;
   min-height: 64px;
   padding: 18px 6px 8px;
   font: inherit;
@@ -275,14 +297,32 @@ footer { text-align: center; padding: 8px 24px 24px; }
 .fx:disabled:not([data-category="empty"]) { cursor: default; }
 .fx.pending { opacity: 0.5; }
 
-.fx[data-category="dynamics"] { --fx: #9b4dff; --fx-text: #fff; }
-.fx[data-category="filter"] { --fx: #f07a1a; }
-.fx[data-category="drive"] { --fx: #e53935; --fx-text: #fff; }
-.fx[data-category="amp"] { --fx: #d8b56a; }
-.fx[data-category="cabinet"] { --fx: #a0663f; --fx-text: #fff; }
-.fx[data-category="modulation"] { --fx: #22b8d8; }
-.fx[data-category="sfx"] { --fx: #e8d21d; }
-.fx[data-category="delay"] { --fx: #3a78e8; --fx-text: #fff; }
-.fx[data-category="reverb"] { --fx: #2ecc40; }
-.fx[data-category="pedal"] { --fx: #7a848d; --fx-text: #fff; }
-.fx[data-category="loop"] { --fx: #b0b7bd; }
+[data-category="dynamics"] { --fx: #9b4dff; --fx-text: #fff; }
+[data-category="filter"] { --fx: #f07a1a; }
+[data-category="drive"] { --fx: #e53935; --fx-text: #fff; }
+[data-category="amp"] { --fx: #d8b56a; }
+[data-category="cabinet"] { --fx: #a0663f; --fx-text: #fff; }
+[data-category="modulation"] { --fx: #22b8d8; }
+[data-category="sfx"] { --fx: #e8d21d; }
+[data-category="delay"] { --fx: #3a78e8; --fx-text: #fff; }
+[data-category="reverb"] { --fx: #2ecc40; }
+[data-category="pedal"] { --fx: #7a848d; --fx-text: #fff; }
+[data-category="loop"] { --fx: #b0b7bd; }
+
+/* Parameter editor of one effect, framed in its category colour */
+.fx-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 2px solid var(--fx, var(--border));
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.fx-editor[hidden] { display: none; }
+.fx-editor-head, .fx-editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fx-editor-title { font-weight: 800; font-size: 18px; color: var(--fx, var(--text)); }
+.fx-param { display: grid; grid-template-columns: 90px minmax(0, 1fr) 80px; align-items: center; gap: 12px; }
+.fx-param label { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.fx-slider { width: 100%; accent-color: var(--fx, var(--accent)); }
+.fx-value { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }

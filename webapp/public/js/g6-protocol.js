@@ -118,6 +118,9 @@ export const MSG = Object.freeze({
   // On/off of the block selected with selectBlockMsg(): press, then release (like the on/off button in Guitar Lab).
   toggleEffectPress: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x01, 0, 0, 0, 0],
   toggleEffectRelease: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x00, 0, 0, 0, 0],
+  // Effect list, PC Mode only: start (stateful), then one 64 05 per record until 64 07.
+  effectsListStart: [0x64, 0x04],
+  effectsListNext: [0x64, 0x05],
 });
 
 export const WAV_LIST_MAX_RECORDS = 50; // per request
@@ -306,6 +309,86 @@ export function parseEffectOnOff(b) {
   return { block: b[3], confirmed, on: confirmed ? b[5] === 1 : null };
 }
 
+// ---------- effect parameters (live) and the effect list (PC Mode) ----------
+// Parameter setter 64 20 00 BB PP <val5> (PP >= 2) with confirmation 64 20 01 BB PP <val5>, and the effect list
+// 64 04 / 64 05 → 64 06 records → 64 07, are listed as verified in COMMANDS.md. Values are raw: the maximum of each
+// parameter comes from the effect list read from the device. An amp's page 2 is set on its first block, param + 4.
+
+export const EFFECT_PARAM_MIN = 2; // 0 = on/off (never sent as a parameter), 1 = effect type
+export const EFFECT_PARAM_MAX = 31;
+export const AMP_PAGE2_OFFSET = 4;
+
+export function effectParamMsg(block, param, value) {
+  if (!isValidBlock(block)) throw new RangeError(`Block out of range: ${block}`);
+  if (!Number.isInteger(param) || param < EFFECT_PARAM_MIN || param > EFFECT_PARAM_MAX) {
+    throw new RangeError(`Parameter out of range: ${param}`);
+  }
+  if (!Number.isInteger(value) || value < 0 || value >= 2 ** 28) throw new RangeError(`Invalid value: ${value}`);
+  return [0x64, 0x20, 0x00, block, param, ...val5(value)];
+}
+
+/** 64 20 01 BB PP <val5>: confirmation of a parameter change → { block, param, value }, or null. */
+export function parseEffectParamConfirmation(b) {
+  if (!b || b.length < 10 || b[0] !== 0x64 || b[1] !== 0x20 || b[2] !== 0x01 || !isValidBlock(b[3])) return null;
+  if (b[4] < EFFECT_PARAM_MIN || b[4] > EFFECT_PARAM_MAX) return null;
+  return { block: b[3], param: b[4], value: decode7(b.slice(5, 10)) };
+}
+
+const isFrameOf = (frame, command) => {
+  const b = bodyOf(frame);
+  return b !== null && b.length >= 2 && b[0] === 0x64 && b[1] === command;
+};
+export const isEffectRecordFrame = (frame) => isFrameOf(frame, 0x06) && frame.length >= 38;
+export const isEffectsEndFrame = (frame) => isFrameOf(frame, 0x07);
+
+/**
+ * 64 06 (offsets on the full frame): module file at 6-18, parameter count N at 36, then N-1 records of 11 bytes
+ * from 37 (parameter 0, then 2..N-1). Each record starts with max and default, 2 × 7 bits each.
+ * Returns { file, params: { n: { max, default } } } for n >= 2.
+ */
+export function parseEffectRecord(frame) {
+  if (!isEffectRecordFrame(frame)) throw new Error('Invalid effect record frame');
+  const raw = frame.slice(6, 19);
+  const nul = raw.indexOf(0);
+  const file = String.fromCharCode(...(nul === -1 ? raw : raw.slice(0, nul)));
+  const n = frame[36];
+  if (n < 2 || frame.length !== 27 + 11 * n) throw new Error(`Effect record ${file}: unexpected length`);
+  const params = {};
+  for (let i = 1; i < n - 1; i++) {
+    const r = frame.slice(37 + 11 * i, 37 + 11 * (i + 1));
+    params[i + 1] = { max: decode7(r.slice(0, 2)), default: decode7(r.slice(2, 4)) };
+  }
+  return { file, params };
+}
+
+/**
+ * Raw parameter values of a chain entry, from its EDTB entry (24 bytes, one little-endian 192-bit integer): bit 0
+ * on/off, bits 1-29 effect id, then the parameters in order (protocol parameter 2 first): the first five take 12 bits
+ * each, the next ones 8 bits. Returns { param: value } for the protocol parameters 2..lastParam.
+ */
+export function ptcfParamValues(ptcf, block, lastParam) {
+  const tag = ptcf.findIndex((_, k) => ptcf[k] === 0x45 && String.fromCharCode(...ptcf.slice(k, k + 4)) === 'EDTB');
+  if (tag < 0) throw new Error('No EDTB block in the patch');
+  const start = tag + 8 + 24 * block;
+  if (start + 24 > ptcf.length) throw new Error(`No EDTB entry for block ${block}`);
+  let bits = 0n;
+  ptcf.slice(start, start + 24).forEach((x, k) => (bits |= BigInt(x) << BigInt(8 * k)));
+  const values = {};
+  let offset = 30;
+  for (let param = EFFECT_PARAM_MIN; param <= lastParam && offset < 192; param++) {
+    const width = param - 1 <= 5 ? 12 : 8;
+    values[param] = Number((bits >> BigInt(offset)) & ((1n << BigInt(width)) - 1n));
+    offset += width;
+  }
+  return values;
+}
+
+/** PTCF block of the reply to requestActivePatch, or null. */
+export function parseActivePatchPtcf(b) {
+  const ptcf = unpack7(b.slice(5, -5));
+  return String.fromCharCode(...ptcf.slice(0, 4)) === 'PTCF' ? ptcf : null;
+}
+
 export function readStoredPatchMsg(slot) {
   if (!isValidSlot(slot)) throw new RangeError(`Slot out of range: ${slot}`);
   const { bank, pos } = slotToBankPos(slot);
@@ -343,8 +426,15 @@ const FIXED_MESSAGES = [
   MSG.looperStop,
   MSG.toggleEffectPress,
   MSG.toggleEffectRelease,
+  MSG.effectsListStart,
+  MSG.effectsListNext,
   displayRequestMsg(),
 ];
+
+function isEffectParamSetter(b) {
+  return b.length === 10 && b[0] === 0x64 && b[1] === 0x20 && b[2] === 0x00 && isValidBlock(b[3]) &&
+    b[4] >= EFFECT_PARAM_MIN && b[4] <= EFFECT_PARAM_MAX && b.slice(5).every((x) => x < 0x80);
+}
 
 function isSelectBlock(b) {
   return b.length === 10 && sameBytes(b.slice(0, 5), [0x64, 0x20, 0x00, SYSTEM_BLOCK, 0x01]) && isValidBlock(b[5]) &&
@@ -411,6 +501,7 @@ export function assertSafeToSend(body) {
     isRhythmSetter(body) ||
     isStoredPatchRead(body) ||
     isSelectBlock(body) ||
+    isEffectParamSetter(body) ||
     isWavListRequest(body) ||
     isWavLoadRequest(body) ||
     isStopModeSetter(body) ||

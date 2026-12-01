@@ -108,7 +108,9 @@ export function bindUi({ actions, store, midi }) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || store.get().connection !== 'connected') return;
     run('rhythm.refresh');
-    run('chain.refresh');
+    const editing = store.get().editor;
+    if (editing) run('effect.openEditor', editing.block); // also reads the chain
+    else run('chain.refresh');
   });
 
   // Keyboard shortcuts (ignored while typing in a field)
@@ -159,7 +161,7 @@ export function bindUi({ actions, store, midi }) {
     $('btn-connect').hidden = connected || state.connection === 'busy';
     $('btn-connect').disabled = state.connection === 'connecting';
 
-    for (const el of document.querySelectorAll('main button:not(.fx), main input, main select')) el.disabled = !connected;
+    for (const el of document.querySelectorAll('main button:not(.fx):not(.fx-edit):not(.fx-editor button), main input:not(.fx-slider), main select')) el.disabled = !connected;
 
     showBanner($('error'), state.error);
     showBanner($('notice'), state.notice);
@@ -168,6 +170,7 @@ export function bindUi({ actions, store, midi }) {
     $('slot').textContent = state.slot ?? '—';
     $('patch-name').textContent = state.patchName ?? '—';
     renderChain(state);
+    renderEditor(state, run);
 
     const listKey = JSON.stringify(state.patchList);
     if (listKey !== renderedListKey) {
@@ -212,7 +215,8 @@ function renderChain(state) {
   const $ = (id) => document.getElementById(id);
   const connected = state.connection === 'connected';
   const pending = state.chainPending;
-  const key = JSON.stringify([state.chain, pending, connected]);
+  const editing = state.editor?.block ?? null;
+  const key = JSON.stringify([state.chain, pending, connected, editing]);
   if (key === renderedChainKey) return;
   renderedChainKey = key;
 
@@ -220,15 +224,19 @@ function renderChain(state) {
     ? 'Effect chain not read yet'
     : pending !== null
       ? 'Waiting for the G6…'
-      : 'Click an effect to switch it on/off · live change, the patch is not saved';
+      : 'Click an effect to switch it on/off, ✎ to edit it · live changes, the patch is not saved';
   $('chain').replaceChildren(
     ...(state.chain ?? []).map((unit) => {
+      const cell = document.createElement('div');
+      cell.className = 'fx-cell';
+      cell.style.gridColumn = `span ${unit.span}`;
+      cell.dataset.category = unit.category;
+      if (editing === unit.block) cell.classList.add('editing');
       const box = document.createElement('button');
       box.type = 'button';
       box.className = 'fx';
       box.dataset.category = unit.category;
       box.dataset.on = String(unit.on);
-      box.style.gridColumn = `span ${unit.span}`;
       box.disabled = !connected || unit.empty || pending !== null;
       if (pending === unit.block) box.classList.add('pending');
       const led = document.createElement('span');
@@ -248,9 +256,115 @@ function renderChain(state) {
         box.setAttribute('aria-pressed', String(unit.on));
         box.title = `${unit.name} (${category}) · ${unit.on ? 'on' : 'off'}: click to switch ${unit.on ? 'off' : 'on'}`;
       }
-      return box;
+      cell.append(box);
+      if (!unit.empty) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'fx-edit';
+        edit.textContent = '✎';
+        edit.dataset.action = editing === unit.block ? 'effect.closeEditor' : 'effect.openEditor';
+        edit.dataset.arg = String(unit.block);
+        edit.disabled = !connected || pending !== null;
+        edit.title = editing === unit.block ? `Close the parameters of ${unit.name}` : `Edit the parameters of ${unit.name}`;
+        edit.setAttribute('aria-label', edit.title);
+        cell.append(edit);
+      }
+      return cell;
     }),
   );
+}
+
+let renderedEditorKey = null;
+
+/** Parameters of the effect being edited: one slider per parameter, raw values, sent when the slider is released. */
+function renderEditor(state, run) {
+  const $ = (id) => document.getElementById(id);
+  const panel = $('fx-editor');
+  const { editor, editorPending: pending, effectListProgress: progress } = state;
+  const connected = state.connection === 'connected';
+  const key = JSON.stringify([editor, pending, progress, connected]);
+  if (key === renderedEditorKey) return;
+  renderedEditorKey = key;
+
+  if (progress !== null) {
+    panel.hidden = false;
+    panel.dataset.category = '';
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = `Reading the effect list from the G6 (PC Mode, once)… ${progress} effects`;
+    panel.replaceChildren(p);
+    return;
+  }
+  panel.hidden = !editor;
+  if (!editor) {
+    panel.replaceChildren();
+    return;
+  }
+  panel.dataset.category = editor.category;
+
+  const head = document.createElement('div');
+  head.className = 'fx-editor-head';
+  const title = document.createElement('div');
+  title.className = 'fx-editor-title';
+  title.textContent = `${editor.name} · ${CATEGORY_LABELS[editor.category] ?? CATEGORY_LABELS.unknown}`;
+  const close = document.createElement('button');
+  close.className = 'btn ghost small';
+  close.textContent = 'Close';
+  close.dataset.action = 'effect.closeEditor';
+  head.append(title, close);
+
+  const rows = editor.params.map((entry) => {
+    const row = document.createElement('div');
+    row.className = 'fx-param';
+    const label = document.createElement('label');
+    label.textContent = entry.label;
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'fx-slider';
+    slider.min = '0';
+    slider.max = String(entry.max ?? 0);
+    slider.step = '1';
+    slider.value = String(entry.raw ?? 0);
+    slider.id = `fx-param-${entry.param}`;
+    label.htmlFor = slider.id;
+    slider.disabled = !connected || !entry.editable || pending !== null;
+    const value = document.createElement('output');
+    value.className = 'fx-value';
+    value.textContent = pending === entry.param ? '…' : entry.text || '—';
+    value.title = entry.editable ? `raw ${entry.raw} of 0-${entry.max}` : 'Range unknown: read-only';
+    slider.addEventListener('input', () => {
+      value.textContent = `→ ${slider.value}`;
+    });
+    // One setter when the slider is released (or per arrow key), never while dragging
+    slider.addEventListener('change', () => {
+      slider.blur();
+      run('effect.setParam', editor.block, entry.param, Number(slider.value));
+    });
+    row.append(label, slider, value);
+    return row;
+  });
+
+  const foot = document.createElement('div');
+  foot.className = 'fx-editor-foot';
+  const note = document.createElement('span');
+  note.className = 'muted';
+  note.textContent = editor.problem ?? 'Raw values: the G6 display text is shown after each change. Live change, the patch is not saved.';
+  const reload = document.createElement('button');
+  reload.className = 'btn ghost small';
+  reload.textContent = 'Re-read effect list';
+  reload.title = 'Read the parameter ranges from the G6 again (PC Mode for a few seconds)';
+  reload.dataset.action = 'effect.reloadEffectList';
+  reload.disabled = !connected || pending !== null;
+  close.disabled = pending !== null;
+  foot.append(note, reload);
+
+  if (!rows.length) {
+    const none = document.createElement('p');
+    none.className = 'muted';
+    none.textContent = 'No parameters shown for this effect.';
+    rows.push(none);
+  }
+  panel.replaceChildren(head, ...rows, foot);
 }
 
 const formatGb = (bytes) => `${(bytes / 1e9).toFixed(2)} GB`;

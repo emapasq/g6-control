@@ -25,6 +25,9 @@ export const initialState = {
   patchName: null,
   chain: null, // units of the active patch (see effect-chain.js), read from the G6; null = not read
   chainPending: null, // block being switched on/off, until the G6 confirms or the wait ends
+  editor: null, // parameters of the effect being edited (see buildEditor in effect-chain.js)
+  editorPending: null, // parameter being sent, until the G6 confirms or the wait ends
+  effectListProgress: null, // records read while the effect list is being read (PC Mode)
   rhythm: {
     bpm: null, // values read from the G6 (64 0A) or confirmed by it; null = unknown
     pattern: null,
