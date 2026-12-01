@@ -32,6 +32,14 @@
         <button class="btn nav" data-action="patch.next" aria-label="Next patch" title="Next patch (→)">▶</button>
       </div>
 
+      <div class="chain-panel">
+        <div class="chain" id="chain" role="group" aria-label="Effect chain: click an effect to switch it on or off"></div>
+        <div class="chain-foot">
+          <span class="muted" id="chain-status">Effect chain not read yet</span>
+          <button class="btn ghost small" data-action="chain.refresh" title="Read the effect chain from the G6">Refresh</button>
+        </div>
+      </div>
+
       <form class="row" id="patch-go">
         <select id="patch-select" aria-label="Choose a patch">
           <option value="">Patch list not loaded</option>

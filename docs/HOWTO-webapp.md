@@ -67,7 +67,9 @@ From now on the page connects by itself when you open it.
 
 ## 5. First test
 
-- Press **→** (or the next-patch button): the G6 changes patch.
+- Press **→** (or the next-patch button): the G6 changes patch, and the boxes under the name show its effects.
+- Click an effect box: the effect switches off (outlined box) or on (filled box, lit dot), as on the G6. The page
+  never saves the patch.
 - In **Rhythm**, type a BPM, press Enter, then **Start**: the drum machine plays. **Stop** stops it.
 - **Load patch list** reads the 240 patch names. The G6 shows *PC Mode* for a few seconds: this is normal.
 

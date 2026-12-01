@@ -2,6 +2,7 @@
 
 import { toHex } from './midi.js';
 import { EMPTY_PATCH_NAME, RHYTHM_PATTERNS } from './g6-protocol.js';
+import { CATEGORY_LABELS } from './effect-chain.js';
 
 const MAX_LOG_LINES = 200;
 const SLIDER_DEBOUNCE_MS = 200;
@@ -105,7 +106,9 @@ export function bindUi({ actions, store, midi }) {
 
   // Re-read the rhythm state when the page comes back to the foreground
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && store.get().connection === 'connected') run('rhythm.refresh');
+    if (document.visibilityState !== 'visible' || store.get().connection !== 'connected') return;
+    run('rhythm.refresh');
+    run('chain.refresh');
   });
 
   // Keyboard shortcuts (ignored while typing in a field)
@@ -156,7 +159,7 @@ export function bindUi({ actions, store, midi }) {
     $('btn-connect').hidden = connected || state.connection === 'busy';
     $('btn-connect').disabled = state.connection === 'connecting';
 
-    for (const el of document.querySelectorAll('main button, main input, main select')) el.disabled = !connected;
+    for (const el of document.querySelectorAll('main button:not(.fx), main input, main select')) el.disabled = !connected;
 
     showBanner($('error'), state.error);
     showBanner($('notice'), state.notice);
@@ -164,6 +167,7 @@ export function bindUi({ actions, store, midi }) {
     // Patch
     $('slot').textContent = state.slot ?? '—';
     $('patch-name').textContent = state.patchName ?? '—';
+    renderChain(state);
 
     const listKey = JSON.stringify(state.patchList);
     if (listKey !== renderedListKey) {
@@ -199,6 +203,54 @@ export function bindUi({ actions, store, midi }) {
   }
 
   store.subscribe(render);
+}
+
+let renderedChainKey = null;
+
+/** Effect boxes: 5 positions per row, large effects span two; colours follow the effect category (style.css). */
+function renderChain(state) {
+  const $ = (id) => document.getElementById(id);
+  const connected = state.connection === 'connected';
+  const pending = state.chainPending;
+  const key = JSON.stringify([state.chain, pending, connected]);
+  if (key === renderedChainKey) return;
+  renderedChainKey = key;
+
+  $('chain-status').textContent = !state.chain
+    ? 'Effect chain not read yet'
+    : pending !== null
+      ? 'Waiting for the G6…'
+      : 'Click an effect to switch it on/off · live change, the patch is not saved';
+  $('chain').replaceChildren(
+    ...(state.chain ?? []).map((unit) => {
+      const box = document.createElement('button');
+      box.type = 'button';
+      box.className = 'fx';
+      box.dataset.category = unit.category;
+      box.dataset.on = String(unit.on);
+      box.style.gridColumn = `span ${unit.span}`;
+      box.disabled = !connected || unit.empty || pending !== null;
+      if (pending === unit.block) box.classList.add('pending');
+      const led = document.createElement('span');
+      led.className = 'fx-led';
+      led.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.className = 'fx-name';
+      name.textContent = unit.empty ? '—' : unit.name;
+      box.append(led, name);
+      if (unit.empty) {
+        box.title = `Block ${unit.block + 1}: empty`;
+        box.setAttribute('aria-label', box.title);
+      } else {
+        const category = CATEGORY_LABELS[unit.category] ?? CATEGORY_LABELS.unknown;
+        box.dataset.action = 'effect.toggle';
+        box.dataset.arg = String(unit.block);
+        box.setAttribute('aria-pressed', String(unit.on));
+        box.title = `${unit.name} (${category}) · ${unit.on ? 'on' : 'off'}: click to switch ${unit.on ? 'off' : 'on'}`;
+      }
+      return box;
+    }),
+  );
 }
 
 const formatGb = (bytes) => `${(bytes / 1e9).toFixed(2)} GB`;

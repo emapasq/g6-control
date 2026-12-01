@@ -23,6 +23,8 @@ export const initialState = {
   notice: null, // non-error information, e.g. an unconfirmed setter
   slot: null,
   patchName: null,
+  chain: null, // units of the active patch (see effect-chain.js), read from the G6; null = not read
+  chainPending: null, // block being switched on/off, until the G6 confirms or the wait ends
   rhythm: {
     bpm: null, // values read from the G6 (64 0A) or confirmed by it; null = unknown
     pattern: null,

@@ -115,6 +115,9 @@ export const MSG = Object.freeze({
   // (empty Looper) or overdub (while playing). Send only through the gated flow (load, confirmation, one shot).
   looperPlay: [0x64, 0x20, 0x00, 0x5c, 0x00, 0x01, 0, 0, 0, 0],
   looperStop: [0x64, 0x20, 0x00, 0x5c, 0x01, 0x01, 0, 0, 0, 0],
+  // On/off of the block selected with selectBlockMsg(): press, then release (like the on/off button in Guitar Lab).
+  toggleEffectPress: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x01, 0, 0, 0, 0],
+  toggleEffectRelease: [0x64, 0x20, 0x00, 0x5a, 0x00, 0x00, 0, 0, 0, 0],
 });
 
 export const WAV_LIST_MAX_RECORDS = 50; // per request
@@ -229,6 +232,80 @@ export function setRhythmParamMsg(name, value) {
   return [0x64, 0x20, 0x00, SYSTEM_BLOCK, RHYTHM_PARAMS[name].param, ...val5(value)];
 }
 
+// ---------- effect chain of the active patch (live, outside PC Mode) ----------
+// Display read 64 02 00 08 00, block selection 64 20 00 64 01 BB and the toggle press/release on block 5A are listed
+// as verified in COMMANDS.md. The on/off of a chain block is never sent as parameter 0 (64 20 00 BB 00 …): that is
+// the device's notification form and it froze the G6.
+
+export const BLOCK_MIN = 0;
+export const BLOCK_MAX = 8;
+export const AMP_SECOND_HALF_ID = 0x00000001; // second chain entry of a two-block effect
+
+export const isValidBlock = (block) => Number.isInteger(block) && block >= BLOCK_MIN && block <= BLOCK_MAX;
+
+/** Display read for the whole chain: 64 02 FIRST LAST 00 (the app only reads blocks 0-8 at once). */
+export const displayRequestMsg = () => [0x64, 0x02, BLOCK_MIN, BLOCK_MAX, 0x00];
+
+/** Select the block the toggle acts on: 64 20 00 64 01 BB 00 00 00 00. */
+export function selectBlockMsg(block) {
+  if (!isValidBlock(block)) throw new RangeError(`Block out of range: ${block}`);
+  return [0x64, 0x20, 0x00, SYSTEM_BLOCK, 0x01, block, 0, 0, 0, 0];
+}
+
+export const isDisplayReply = (b) => b.length >= 2 && b[0] === 0x64 && b[1] === 0x01;
+
+/**
+ * 64 01 + 14-byte entries (block, parameter, type 0 = value / 1 = label, 00, 10 ASCII chars).
+ * Returns { block: { param: { label, value } } }. Parameter 0 is on/off ('1' = on), parameter 1 the effect name.
+ */
+export function parseDisplay(b) {
+  const blocks = {};
+  const data = b.slice(2);
+  for (let k = 0; k + 14 <= data.length; k += 14) {
+    const [block, param, kind] = [data[k], data[k + 1], data[k + 2]];
+    const raw = data.slice(k + 4, k + 14);
+    const nul = raw.indexOf(0);
+    const text = String.fromCharCode(...(nul === -1 ? raw : raw.slice(0, nul))).trimEnd();
+    blocks[block] ??= {};
+    blocks[block][param] ??= {};
+    blocks[block][param][kind === 1 ? 'label' : 'value'] = text;
+  }
+  return blocks;
+}
+
+/** Effect id of each chain entry of a PTCF block: count at 0x0C, uint32 LE ids from 0x24. Entry k = block k. */
+export function ptcfEffectIds(ptcf) {
+  const u32 = (offset) => (ptcf[offset] | (ptcf[offset + 1] << 8) | (ptcf[offset + 2] << 16) | (ptcf[offset + 3] << 24)) >>> 0;
+  const magic = String.fromCharCode(...ptcf.slice(0, 4));
+  const n = ptcf.length >= 16 ? u32(12) : -1;
+  if (magic !== 'PTCF' || n < 0 || n > BLOCK_MAX + 1 || ptcf.length < 0x24 + 4 * n) {
+    throw new Error('Invalid effect list in the patch');
+  }
+  return Array.from({ length: n }, (_, k) => u32(0x24 + 4 * k));
+}
+
+/** Effect ids from the reply to requestActivePatch, or null when the dump cannot be read. */
+export function parseActivePatchEffectIds(b) {
+  try {
+    return ptcfEffectIds(unpack7(b.slice(5, -5)));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * On/off change of a chain block, 64 20 0x BB 00 <val5> with BB 0-8:
+ * 01 = confirmation of a toggle (value = new state), 00 = switched on the device (value is always 1: re-read).
+ * Returns { block, confirmed, on } (on is null for a notification), or null.
+ */
+export function parseEffectOnOff(b) {
+  if (!b || b.length < 10 || b[0] !== 0x64 || b[1] !== 0x20 || b[2] > 1 || !isValidBlock(b[3]) || b[4] !== 0x00) {
+    return null;
+  }
+  const confirmed = b[2] === 0x01;
+  return { block: b[3], confirmed, on: confirmed ? b[5] === 1 : null };
+}
+
 export function readStoredPatchMsg(slot) {
   if (!isValidSlot(slot)) throw new RangeError(`Slot out of range: ${slot}`);
   const { bank, pos } = slotToBankPos(slot);
@@ -264,7 +341,15 @@ const FIXED_MESSAGES = [
   MSG.requestWavCount,
   MSG.looperPlay,
   MSG.looperStop,
+  MSG.toggleEffectPress,
+  MSG.toggleEffectRelease,
+  displayRequestMsg(),
 ];
+
+function isSelectBlock(b) {
+  return b.length === 10 && sameBytes(b.slice(0, 5), [0x64, 0x20, 0x00, SYSTEM_BLOCK, 0x01]) && isValidBlock(b[5]) &&
+    b.slice(6).every((x) => x === 0);
+}
 
 function isWavListRequest(b) {
   if (b.length !== 6 || b[0] !== 0x64 || b[1] !== 0x37 || b.slice(2).some((x) => x > 0x7f)) return false;
@@ -325,6 +410,7 @@ export function assertSafeToSend(body) {
     FIXED_MESSAGES.some((m) => sameBytes(body, m)) ||
     isRhythmSetter(body) ||
     isStoredPatchRead(body) ||
+    isSelectBlock(body) ||
     isWavListRequest(body) ||
     isWavLoadRequest(body) ||
     isStopModeSetter(body) ||
