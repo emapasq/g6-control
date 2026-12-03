@@ -1,0 +1,40 @@
+# Publishes the web app (webapp/public, static files, no build step) to GitHub Pages:
+# https://emapasq.github.io/zoom-g6-control/
+# Runs when webapp/public changes on main, or by hand from the Actions tab.
+name: Publish web app
+
+on:
+  push:
+    branches: [main]
+    paths: ["webapp/public/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Tests
+        working-directory: webapp
+        run: npm test
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: webapp/public
+      - id: deployment
+        uses: actions/deploy-pages@v4

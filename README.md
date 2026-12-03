@@ -8,6 +8,7 @@ on and off, edit their parameters, rearrange the effect chain, save patches to s
 Two independent tools, unofficial and open source, verified on G6 **firmware 2.00**:
 
 - **Web app**: a control panel in Chrome or Edge (Web MIDI), for playing and editing patches from a big screen.
+  **[Open it](https://emapasq.github.io/zoom-g6-control/)**: nothing to install.
 - **Zoom G6 MCP server**: a [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI assistant
   (Claude Desktop, Codex or another MCP client) can control the G6 for you and write new patches in the style you
   describe.
@@ -25,8 +26,8 @@ flowchart LR
 
 | | Web app | MCP server |
 |---|---|---|
-| You need | Chrome or Edge, Docker (or Python for a local web server) | [uv](https://docs.astral.sh/uv/) (`brew install uv`), an MCP client |
-| Install | `cd webapp && docker compose up -d`, then open <http://localhost:8616> and click **Connect** | nothing to download: register `uvx --python 3.12 zoom-g6-mcp` in your client ([PyPI package](https://pypi.org/project/zoom-g6-mcp/)) |
+| You need | Chrome or Edge | [uv](https://docs.astral.sh/uv/) (`brew install uv`), an MCP client |
+| Install | nothing: open **[the web app](https://emapasq.github.io/zoom-g6-control/)** and click **Connect** (or run it locally with Docker or Python, see the guide) | nothing to download: register `uvx --python 3.12 zoom-g6-mcp` in your client ([PyPI package](https://pypi.org/project/zoom-g6-mcp/)) |
 | Guide | [step by step](docs/HOWTO-webapp.md) | [step by step](docs/HOWTO-mcp.md) |
 
 Tested on macOS. Windows and Linux should work (Web MIDI and python-rtmidi are cross-platform) but are untested.

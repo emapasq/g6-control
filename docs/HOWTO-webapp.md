@@ -3,7 +3,11 @@
 A step-by-step guide for first-time users. You do not need to know Docker, MIDI or programming.
 For the full feature list see [`webapp/README.md`](../webapp/README.md).
 
-**Time needed:** about 10 minutes.
+**Time needed:** about 10 minutes, or 2 with the quick way below.
+
+> **Quick way (nothing to install):** connect the G6 (step 1), then open **<https://emapasq.github.io/zoom-g6-control/>** in Chrome or Edge, click
+> **Connect** and allow access to MIDI devices when the browser asks. Steps 2 and 3 are only for running the page on
+> your own computer instead (for example to use it offline or to change the code).
 
 ## What you need
 
@@ -15,7 +19,10 @@ For the full feature list see [`webapp/README.md`](../webapp/README.md).
 ## 1. Connect the G6
 
 1. Plug the G6 into the computer with the USB cable and switch it on.
-2. Close Zoom Guitar Lab if it is open (it can stay open, but for a first test it is easier without it).
+2. Close Zoom Guitar Lab if it is open (on a Mac it can stay open, but for a first test it is easier without it).
+3. **On Windows** (not tested yet): if Windows does not see the G6, install the *G6 ASIO Driver* from the G6 support
+   page on zoomcorp.com. Windows usually lets **only one program at a time** use a MIDI port: Guitar Lab must be closed, and
+   the web app and the MCP server cannot be connected at the same time.
 
 ## 2. Download the project
 
