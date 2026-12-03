@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.emapasq/zoom-g6-mcp",
+  "title": "Zoom G6",
+  "description": "Unofficial: control a ZOOM G6 guitar multi-effects pedal over USB MIDI (patches, effects, drums).",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/emapasq/zoom-g6-control",
+    "source": "github",
+    "subfolder": "mcp-server"
+  },
+  "websiteUrl": "https://github.com/emapasq/zoom-g6-control",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "zoom-g6-mcp",
+      "version": "0.1.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "G6_BACKUP_DIR",
+          "description": "Folder for backups of patches overwritten by patch_write (default ~/.g6-control/backups)",
+          "isRequired": false,
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+# Publishes the MCP server to PyPI and to the MCP Registry.
+# Runs only when a version tag (v0.1.0, v0.2.0, …) is pushed; see docs/RELEASING.md.
+name: Publish MCP server
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # PyPI trusted publishing: no password stored on GitHub
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check that the tag, pyproject.toml and server.json have the same version
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          PY=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          SJ=$(jq -r .version server.json)
+          SP=$(jq -r '.packages[0].version' server.json)
+          echo "tag=$TAG pyproject=$PY server.json=$SJ package=$SP"
+          test "$TAG" = "$PY" && test "$TAG" = "$SJ" && test "$TAG" = "$SP"
+      - name: Tests
+        run: |
+          pip install -e .
+          python -m unittest discover -s tests
+      - name: Build
+        run: |
+          pip install build
+          python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: mcp-server/dist
+
+  registry:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # MCP Registry login with GitHub OIDC (namespace io.github.emapasq)
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+      - name: Log in to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+      - name: Publish to the MCP Registry
+        run: ./mcp-publisher publish

@@ -1,18 +1,37 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "g6-control-mcp"
+name = "zoom-g6-mcp"
 version = "0.1.0"
-description = "MCP server to control a Zoom G6 multi-effects processor over USB MIDI (unofficial)"
+description = "Unofficial MCP server to control the ZOOM G6 guitar multi-effects pedal over USB MIDI (firmware 2.00)"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "emapasq" }]
 requires-python = ">=3.10"
 dependencies = ["mcp>=1.2,<2", "mido>=1.3", "python-rtmidi>=1.5"]
+keywords = ["zoom", "zoom-g6", "guitar", "guitar-effects", "multi-effects", "midi", "usb-midi", "mcp", "mcp-server", "model-context-protocol"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Multimedia :: Sound/Audio :: MIDI",
+]
+
+[project.urls]
+Homepage = "https://github.com/emapasq/zoom-g6-control"
+Documentation = "https://github.com/emapasq/zoom-g6-control/blob/main/mcp-server/README.md"
+Issues = "https://github.com/emapasq/zoom-g6-control/issues"
+Changelog = "https://github.com/emapasq/zoom-g6-control/releases"
 
 [project.scripts]
 g6-mcp = "g6_mcp.server:main"
+zoom-g6-mcp = "g6_mcp.server:main"
 
 [tool.setuptools]
 packages = ["g6_mcp"]

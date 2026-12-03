@@ -1,4 +1,4 @@
-# G6 Control — MCP server
+# Zoom G6 MCP server
 
 An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant (Claude, Codex, …) **control a Zoom G6**
 connected to the computer over USB: read and write stored patches, edit the active patch live, run the drum machine,
@@ -6,10 +6,10 @@ switch the tuner, read SD card information and load WAV files into the Looper. T
 generate new patches and load them onto the device.
 
 > **AI-generated code**: written by AI assistants and tested on a real G6, without a line-by-line human review — see
-> the [main README](../README.md#ai-generated-code).
+> the [main README](https://github.com/emapasq/zoom-g6-control/blob/main/README.md#ai-generated-code).
 >
 > **Unofficial project**, not affiliated with Zoom Corporation. Verified on firmware 2.00 only (see *Compatibility*). See the safety notes in
-> [`../protocol/COMMANDS.md`](../protocol/COMMANDS.md).
+> [`../protocol/COMMANDS.md`](https://github.com/emapasq/zoom-g6-control/blob/main/protocol/COMMANDS.md).
 
 ## Compatibility
 
@@ -189,7 +189,7 @@ cd mcp-server
 python3 -m unittest discover -s tests   # no device needed; the registration test needs `mcp`
 ```
 
-The protocol tests share [`../protocol/test-vectors.json`](../protocol/test-vectors.json) with the web app.
+The protocol tests share [`../protocol/test-vectors.json`](https://github.com/emapasq/zoom-g6-control/blob/main/protocol/test-vectors.json) with the web app.
 The tool tests run against a simulated G6: no MIDI port is opened.
 
 ## Credits
@@ -197,3 +197,5 @@ The tool tests run against a simulated G6: no MIDI port is opened.
 The effect module table in `g6_mcp/data/effect_files.json` comes from
 [zoom-zt2](https://github.com/mungewell/zoom-zt2) by mungewell (MIT License), completed with six modules read from a
 G6 running firmware 2.00.
+
+<!-- mcp-name: io.github.emapasq/zoom-g6-mcp -->
