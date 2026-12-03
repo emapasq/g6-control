@@ -40,7 +40,7 @@ Register it in your assistant. **Claude Desktop** (`~/Library/Application Suppor
 {
   "mcpServers": {
     "zoom-g6": {
-      "command": "/path/to/g6-control/mcp-server/.venv/bin/g6-mcp",
+      "command": "/path/to/zoom-g6-control/mcp-server/.venv/bin/g6-mcp",
       "env": { "G6_BACKUP_DIR": "/path/to/your/g6-backups" }
     }
   }
@@ -51,11 +51,42 @@ Register it in your assistant. **Claude Desktop** (`~/Library/Application Suppor
 
 ```toml
 [mcp_servers.zoom-g6]
-command = "/path/to/g6-control/mcp-server/.venv/bin/g6-mcp"
+command = "/path/to/zoom-g6-control/mcp-server/.venv/bin/g6-mcp"
 env = { G6_BACKUP_DIR = "/path/to/your/g6-backups" }
 ```
 
+**Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`.vscode/mcp.json` in your workspace), *not tested yet*: if
+they do not work for you, please open an issue.
+
+```json
+{
+  "mcpServers": {
+    "zoom-g6": {
+      "command": "/path/to/zoom-g6-control/mcp-server/.venv/bin/g6-mcp",
+      "env": { "G6_BACKUP_DIR": "/path/to/your/g6-backups" }
+    }
+  }
+}
+```
+
+```json
+{
+  "servers": {
+    "zoom-g6": {
+      "type": "stdio",
+      "command": "/path/to/zoom-g6-control/mcp-server/.venv/bin/g6-mcp",
+      "env": { "G6_BACKUP_DIR": "/path/to/your/g6-backups" }
+    }
+  }
+}
+```
+
+Other MCP clients: run `g6-mcp` as a stdio server; it takes no arguments.
+
 `G6_BACKUP_DIR` is where `patch_write` saves a patch before overwriting it (default `~/.g6-control/backups`).
+
+**Requirements**: the G6 connected over USB and switched on; no driver is needed on macOS. Another program may use the
+G6 at the same time (Guitar Lab can stay open), as long as it does not take the MIDI port exclusively.
 
 ## Tools
 

@@ -31,6 +31,32 @@ flowchart LR
 
 Tested on macOS. Windows and Linux should work (Web MIDI and python-rtmidi are cross-platform) but are untested.
 
+## Zoom G6 MCP server
+
+The MCP server exposes the G6 to any [Model Context Protocol](https://modelcontextprotocol.io) client over stdio.
+The assistant sees these tools:
+
+| Area | Tools |
+|---|---|
+| Stored patches | `patch_list`, `patch_read`, `patch_write` (backup and read-back), `patch_format_guide` |
+| Active patch | `patch_status`, `patch_select`, `patch_next`, `patch_previous`, `effect_set_enabled`, `effect_set_param`, `effects_list` |
+| Drum machine | `rhythm_status`, `rhythm_start`, `rhythm_stop`, `rhythm_set_bpm`, `rhythm_set_pattern`, `rhythm_set_volume`, `rhythm_set_count` |
+| Tuner | `tuner_on`, `tuner_off` |
+| SD card and Looper | `storage_sd_space`, `storage_wav_count`, `storage_wav_list`, `storage_wav_load`, `looper_*` (gated, see *Safety principles*) |
+
+Things you can ask, in your own words:
+
+- "Go to patch 12" · "Which patches are free?"
+- "What's in the active patch?" · "Switch the delay off"
+- "Set the delay mix to 40" (values are the G6's raw values; the server checks them against the ranges the G6 reports)
+- "Start the drums at 96 BPM with a blues pattern"
+- "Save this patch as 'Lead clean' in a free slot" (writes only to a free slot unless you allow an overwrite, and
+  keeps a backup first)
+- "Make me a patch in the style of …, for a Les Paul, and load it on slot 150"
+
+Run it with `.venv/bin/g6-mcp` (stdio). Configuration for Claude Desktop and Codex (tested), Cursor and VS Code (not
+tested yet): see [`mcp-server/README.md`](mcp-server/README.md#install).
+
 > **Unofficial project.** Not affiliated with, endorsed by or supported by Zoom Corporation.
 > "Zoom" and "G6" are used only to describe compatibility. Verified on firmware 2.00 only (see *Compatibility*).
 > Use at your own risk: sending unknown messages can freeze the device (see `protocol/COMMANDS.md`, *Dangerous*).
