@@ -26,7 +26,35 @@ The parameter ranges themselves are always read from the connected G6, so they m
 
 ## Install
 
-Python 3.10+ on the Mac (or PC) the G6 is connected to:
+### From PyPI (recommended)
+
+The server is published on PyPI as [`zoom-g6-mcp`](https://pypi.org/project/zoom-g6-mcp/) and in the
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.emapasq/zoom-g6-mcp`. With
+[uv](https://docs.astral.sh/uv/) installed (`brew install uv` on macOS), the client starts it with `uvx`, which
+downloads it the first time; no clone, no virtual environment. **Claude Desktop**
+(`~/Library/Application Support/Claude/claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "zoom-g6": {
+      "command": "/opt/homebrew/bin/uvx",
+      "args": ["--python", "3.12", "zoom-g6-mcp"],
+      "env": { "G6_BACKUP_DIR": "/path/to/your/g6-backups" }
+    }
+  }
+}
+```
+
+- Use the **full path** of `uvx` (`which uvx` prints it): Claude Desktop does not always see your shell's `PATH`.
+- `--python 3.12`: the MIDI library (`python-rtmidi`) ships ready-built packages up to Python 3.12; with a newer
+  Python it has to be compiled (Xcode command line tools on macOS, ALSA/JACK headers on Linux). uv downloads
+  Python 3.12 by itself if needed.
+- The other clients below take the same `command` and `args` instead of the path to `g6-mcp`.
+
+### From source
+
+For working on the code. Python 3.10–3.12 (or a newer one able to compile `python-rtmidi`, see above):
 
 ```bash
 cd mcp-server
@@ -81,7 +109,8 @@ they do not work for you, please open an issue.
 }
 ```
 
-Other MCP clients: run `g6-mcp` as a stdio server; it takes no arguments.
+Other MCP clients: run `uvx --python 3.12 zoom-g6-mcp` (or `g6-mcp` from a source install) as a stdio server; it
+takes no other arguments.
 
 `G6_BACKUP_DIR` is where `patch_write` saves a patch before overwriting it (default `~/.g6-control/backups`).
 

@@ -4,12 +4,22 @@ A step-by-step guide to let Claude Desktop (or Codex) talk to your G6: read and 
 and create new patches from a description such as *"a Gilmour-style lead for my Strat"*.
 For the full list of tools and safety rules see [`mcp-server/README.md`](../mcp-server/README.md).
 
-**Time needed:** about 15 minutes.
+**Time needed:** about 15 minutes, or 5 with the quick way below.
+
+> **Quick way (no download):** install [uv](https://docs.astral.sh/uv/) (`brew install uv`), run `which uvx` and
+> copy the path it prints, then skip to step 4 and use this entry instead of the one shown there:
+>
+> ```json
+> "zoom-g6": { "command": "/opt/homebrew/bin/uvx", "args": ["--python", "3.12", "zoom-g6-mcp"] }
+> ```
+>
+> (with your path to `uvx`). The steps below install from the source code instead.
 
 ## What you need
 
 - A Zoom G6 with **firmware 2.00** (the only version tested), connected over USB and switched on.
-- **Python 3.10 or newer.** Check in a terminal with `python3 --version`.
+- **Python 3.10 or newer** (3.10–3.12 is simplest: with 3.13+ the MIDI library is compiled during the install, which
+  needs Apple's command line tools, `xcode-select --install`). Check in a terminal with `python3 --version`.
   The `python3` that comes with macOS is often **3.9**, which is too old: install a newer one from
   [python.org](https://www.python.org/downloads/) or with `brew install python`, then open a new Terminal window.
 - **Claude Desktop** (or Codex).

@@ -25,8 +25,8 @@ flowchart LR
 
 | | Web app | MCP server |
 |---|---|---|
-| You need | Chrome or Edge, Docker (or Python for a local web server) | Python 3.10+, an MCP client |
-| Install | `cd webapp && docker compose up -d`, then open <http://localhost:8616> and click **Connect** | `cd mcp-server && python3 -m venv .venv && .venv/bin/pip install -e .`, then register `.venv/bin/g6-mcp` in your client |
+| You need | Chrome or Edge, Docker (or Python for a local web server) | [uv](https://docs.astral.sh/uv/) (`brew install uv`), an MCP client |
+| Install | `cd webapp && docker compose up -d`, then open <http://localhost:8616> and click **Connect** | nothing to download: register `uvx --python 3.12 zoom-g6-mcp` in your client ([PyPI package](https://pypi.org/project/zoom-g6-mcp/)) |
 | Guide | [step by step](docs/HOWTO-webapp.md) | [step by step](docs/HOWTO-mcp.md) |
 
 Tested on macOS. Windows and Linux should work (Web MIDI and python-rtmidi are cross-platform) but are untested.
@@ -54,7 +54,7 @@ Things you can ask, in your own words:
   keeps a backup first)
 - "Make me a patch in the style of …, for a Les Paul, and load it on slot 150"
 
-Run it with `.venv/bin/g6-mcp` (stdio). Configuration for Claude Desktop and Codex (tested), Cursor and VS Code (not
+Run it with `uvx --python 3.12 zoom-g6-mcp`, or `.venv/bin/g6-mcp` from a source install (stdio). Configuration for Claude Desktop and Codex (tested), Cursor and VS Code (not
 tested yet): see [`mcp-server/README.md`](mcp-server/README.md#install).
 
 > **Unofficial project.** Not affiliated with, endorsed by or supported by Zoom Corporation.
