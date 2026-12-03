@@ -17,7 +17,7 @@ For the full list of tools and safety rules see [`mcp-server/README.md`](../mcp-
 ## 1. Download the project
 
 On the GitHub page, click **Code → Download ZIP** and unzip it, or run
-`git clone https://github.com/emapasq/g6-control.git`.
+`git clone https://github.com/emapasq/zoom-g6-control.git`.
 
 Open Terminal and go to the `mcp-server` folder: type `cd ` (with a space), drag the `mcp-server` folder into the
 Terminal window, and press Enter.
@@ -38,7 +38,7 @@ your system. On Windows use `py -m venv .venv` and `.venv\Scripts\pip install -e
 echo "$(pwd)/.venv/bin/g6-mcp"
 ```
 
-Copy the line it prints (for example `/Users/you/Downloads/g6-control-main/mcp-server/.venv/bin/g6-mcp`).
+Copy the line it prints (for example `/Users/you/Downloads/zoom-g6-control-main/mcp-server/.venv/bin/g6-mcp`).
 You need the **full path**: a path starting with `~` or `./` does not work in the configuration.
 On Windows the file is `.venv\Scripts\g6-mcp.exe`.
 
@@ -53,7 +53,7 @@ If you move or rename the project folder later, the path changes: repeat steps 2
 {
   "mcpServers": {
     "zoom-g6": {
-      "command": "/Users/you/Downloads/g6-control-main/mcp-server/.venv/bin/g6-mcp"
+      "command": "/Users/you/Downloads/zoom-g6-control-main/mcp-server/.venv/bin/g6-mcp"
     }
   }
 }
@@ -73,7 +73,7 @@ patches are backed up (default `~/.g6-control/backups`).
 
 ```toml
 [mcp_servers.zoom-g6]
-command = "/Users/you/Downloads/g6-control-main/mcp-server/.venv/bin/g6-mcp"
+command = "/Users/you/Downloads/zoom-g6-control-main/mcp-server/.venv/bin/g6-mcp"
 ```
 
 ## 5. First test

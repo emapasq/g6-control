@@ -21,8 +21,8 @@ For the full feature list see [`webapp/README.md`](../webapp/README.md).
 
 Either:
 
-- on the GitHub page, click **Code → Download ZIP** and unzip it (you get a folder called `g6-control-main`), or
-- in a terminal: `git clone https://github.com/emapasq/g6-control.git`
+- on the GitHub page, click **Code → Download ZIP** and unzip it (you get a folder called `zoom-g6-control-main`), or
+- in a terminal: `git clone https://github.com/emapasq/zoom-g6-control.git`
 
 The commands below assume you are in the project folder. On a Mac: open **Terminal**, type `cd ` (with a space),
 drag the project folder into the Terminal window, and press Enter.

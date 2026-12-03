@@ -1,6 +1,41 @@
-# G6 Control
+# Zoom G6 Control — MCP server & web app
 
-Tools to control a **Zoom G6** multi-effects processor from a computer over USB MIDI:
+![MIT license](https://img.shields.io/badge/license-MIT-blue) ![ZOOM G6 firmware 2.00](https://img.shields.io/badge/ZOOM%20G6-firmware%202.00-orange) ![MCP server](https://img.shields.io/badge/MCP-server-8A2BE2)
+
+Control a **ZOOM G6** guitar multi-effects pedal from your computer over **USB MIDI**: change patches, switch effects
+on and off, edit their parameters, rearrange the effect chain, save patches to slots and run the drum machine.
+
+Two independent tools, unofficial and open source, verified on G6 **firmware 2.00**:
+
+- **Web app**: a control panel in Chrome or Edge (Web MIDI), for playing and editing patches from a big screen.
+- **Zoom G6 MCP server**: a [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI assistant
+  (Claude Desktop, Codex or another MCP client) can control the G6 for you and write new patches in the style you
+  describe.
+
+```mermaid
+flowchart LR
+  W["Web app (Chrome / Edge)"] -->|Web MIDI| U(("USB"))
+  A["AI assistant"] -->|MCP| M["MCP server (Python)"] -->|MIDI| U
+  U --> G["ZOOM G6"]
+```
+
+![The web app: active patch with its effect chain, and the drum machine](docs/images/webapp.png)
+
+## Quick start
+
+| | Web app | MCP server |
+|---|---|---|
+| You need | Chrome or Edge, Docker (or Python for a local web server) | Python 3.10+, an MCP client |
+| Install | `cd webapp && docker compose up -d`, then open <http://localhost:8616> and click **Connect** | `cd mcp-server && python3 -m venv .venv && .venv/bin/pip install -e .`, then register `.venv/bin/g6-mcp` in your client |
+| Guide | [step by step](docs/HOWTO-webapp.md) | [step by step](docs/HOWTO-mcp.md) |
+
+Tested on macOS. Windows and Linux should work (Web MIDI and python-rtmidi are cross-platform) but are untested.
+
+> **Unofficial project.** Not affiliated with, endorsed by or supported by Zoom Corporation.
+> "Zoom" and "G6" are used only to describe compatibility. Verified on firmware 2.00 only (see *Compatibility*).
+> Use at your own risk: sending unknown messages can freeze the device (see `protocol/COMMANDS.md`, *Dangerous*).
+
+## Features
 
 - **`webapp/`** — a browser control panel (Chrome, Web MIDI): patch selection, the effect chain of the active patch with
   on/off and parameter editing, a patch editor (move, add, replace and remove effects, then save to a slot), drum
@@ -11,14 +46,6 @@ Tools to control a **Zoom G6** multi-effects processor from a computer over USB 
   the Looper settings. Ask the assistant for a patch in the style you want and it builds it and writes it to a free
   slot (see [`mcp-server/README.md`](mcp-server/README.md#using-it-to-generate-patches)).
 - **`protocol/`** — the list of known commands and shared test frames.
-
-![The web app: active patch with its effect chain, and the drum machine](docs/images/webapp.png)
-
-**New here?** Follow the step-by-step guides: [web app](docs/HOWTO-webapp.md) · [MCP server](docs/HOWTO-mcp.md).
-
-> **Unofficial project.** Not affiliated with, endorsed by or supported by Zoom Corporation.
-> "Zoom" and "G6" are used only to describe compatibility. Verified on firmware 2.00 only (see *Compatibility*).
-> Use at your own risk: sending unknown messages can freeze the device (see `protocol/COMMANDS.md`, *Dangerous*).
 
 ## AI-generated code
 
@@ -49,8 +76,8 @@ everything as unverified.
 - Only messages listed as verified in [`protocol/COMMANDS.md`](protocol/COMMANDS.md) are sent; both the web app and the
   MCP server enforce an allowlist.
 - Setters are sent once: no automatic retries.
-- Live changes are not saved to patches. Stored patches are written only by the MCP server, never over an occupied slot
-  without explicit permission and a backup.
+- Live changes are not saved to patches. Stored patches are written only on request (MCP server or web app patch
+  editor), never over an occupied slot without explicit confirmation and a backup.
 - The playback state of the drum machine cannot be read, and is shown as unknown.
 - A WAV load is sent only after an explicit confirmation that the Looper is stopped and holds nothing to keep, by file
   name, once.
@@ -59,24 +86,6 @@ everything as unverified.
   Nothing records, overdubs or deletes Looper content.
 - Changing the Looper POSITION stops and resets the Looper: it is sent only after an explicit confirmation that the
   Looper holds nothing to keep, never when the value already matches, and once.
-
-## Web app quick start
-
-```bash
-cd webapp
-docker compose up -d
-```
-
-Open <http://localhost:8616> in Chrome and click **Connect**. No Docker? See the [step-by-step guide](docs/HOWTO-webapp.md). Details in [`webapp/README.md`](webapp/README.md).
-
-## MCP server quick start
-
-```bash
-cd mcp-server
-python3 -m venv .venv && .venv/bin/pip install -e .
-```
-
-Then register `.venv/bin/g6-mcp` in your assistant: see the [step-by-step guide](docs/HOWTO-mcp.md) or [`mcp-server/README.md`](mcp-server/README.md).
 
 ## Tests
 
