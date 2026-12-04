@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zoom-g6-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Unofficial MCP server to control the ZOOM G6 guitar multi-effects pedal over USB MIDI (firmware 2.00)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "emapasq" }]
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.13"
 dependencies = ["mcp>=1.2,<2", "mido>=1.3", "python-rtmidi>=1.5"]
 keywords = ["zoom", "zoom-g6", "guitar", "guitar-effects", "multi-effects", "midi", "usb-midi", "mcp", "mcp-server", "model-context-protocol"]
 classifiers = [

@@ -275,12 +275,18 @@ class FakeMessage:
 class FakeMido:
     Message = FakeMessage
 
-    def __init__(self, g6, present=True):
-        self.g6, self.present = g6, present
+    def __init__(self, g6, present=True, names=('ZOOM G6',)):
+        self.g6, self.present, self.names, self.opened = g6, present, list(names), []
+
+    def get_input_names(self):
+        return self.names if self.present else []
+
+    get_output_names = get_input_names
 
     def _open(self, name, **kw):
-        if not self.present:
+        if not self.present or name not in self.names:
             raise OSError('unknown port')
+        self.opened.append(name)
         return FakePort(self.g6)
 
     open_input = _open
@@ -824,3 +830,28 @@ class Registration(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PortNameTest(unittest.TestCase):
+    """The G6 port is found by a name containing 'ZOOM G6', as macOS, Windows and Linux name it differently."""
+
+    def _status(self, names):
+        mido = FakeMido(FakeG6(), names=names)
+        tools = G6Tools(device=G6Device(backend_factory=lambda: mido), catalog=EffectCatalog(), backup_dir=Path(tempfile.mkdtemp()))
+        return S._guard(tools, tools.rhythm_status)(), mido
+
+    def test_exact_name_on_macos(self):
+        _, mido = self._status(['IAC Driver Bus 1', 'ZOOM G6'])
+        self.assertEqual(mido.opened, ['ZOOM G6', 'ZOOM G6'])
+
+    def test_windows_and_linux_names(self):
+        for name in ('ZOOM G6 0', 'ZOOM G6:ZOOM G6 MIDI 1 20:0'):
+            with self.subTest(name=name):
+                _, mido = self._status(['Microsoft GS Wavetable Synth 0', name])
+                self.assertEqual(mido.opened, [name, name])
+
+    def test_missing_port_names_the_windows_case(self):
+        result, mido = self._status(['Some Other Device'])
+        self.assertIn('G6 not found', result)
+        self.assertIn('only one program at a time', result)
+        self.assertEqual(mido.opened, [])

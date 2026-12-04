@@ -47,14 +47,15 @@ downloads it the first time; no clone, no virtual environment. **Claude Desktop*
 ```
 
 - Use the **full path** of `uvx` (`which uvx` prints it): Claude Desktop does not always see your shell's `PATH`.
-- `--python 3.12`: the MIDI library (`python-rtmidi`) ships ready-built packages up to Python 3.12; with a newer
-  Python it has to be compiled (Xcode command line tools on macOS, ALSA/JACK headers on Linux). uv downloads
-  Python 3.12 by itself if needed.
+- `--python 3.12`: the MIDI library (`python-rtmidi`) ships ready-built packages only up to Python 3.12, so the
+  package requires Python 3.10–3.12. uv downloads Python 3.12 by itself if needed (from 0.1.1 it also picks it
+  without the option).
 - The other clients below take the same `command` and `args` instead of the path to `g6-mcp`.
 
 ### From source
 
-For working on the code. Python 3.10–3.12 (or a newer one able to compile `python-rtmidi`, see above):
+For working on the code. Python 3.10–3.12 (with a newer Python, pip stops with "requires a different Python";
+create the environment with `python3.12 -m venv .venv` instead):
 
 ```bash
 cd mcp-server

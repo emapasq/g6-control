@@ -3,7 +3,7 @@
   "name": "io.github.emapasq/zoom-g6-mcp",
   "title": "Zoom G6",
   "description": "Unofficial: control a ZOOM G6 guitar multi-effects pedal over USB MIDI (patches, effects, drums).",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "repository": {
     "url": "https://github.com/emapasq/zoom-g6-control",
     "source": "github",
@@ -14,7 +14,7 @@
     {
       "registryType": "pypi",
       "identifier": "zoom-g6-mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {

@@ -88,6 +88,17 @@ class Conversation:
         return self.wait_frame(predicate, timeout)
 
 
+def _find_port(mido, lister, wanted: str) -> str:
+    """The first port whose name contains `wanted`. macOS names the port exactly 'ZOOM G6'; Windows and Linux add
+    an index or a client prefix ('ZOOM G6 0', 'ZOOM G6:ZOOM G6 MIDI 1 20:0'). Falls back to `wanted` itself."""
+    names = getattr(mido, lister, None)
+    try:
+        found = [n for n in (names() if names else []) if wanted in n]
+    except (OSError, IOError):
+        found = []
+    return wanted if wanted in found else (found[0] if found else wanted)
+
+
 class G6Device:
     """Opens the G6 port for the duration of one tool call. A re-entrant lock serialises all tool calls
     of this server process; it does not coordinate other programs (web app, Guitar Lab)."""
@@ -103,13 +114,16 @@ class G6Device:
             raise DeviceError('MIDI port busy: nothing sent.')
         try:
             mido = self._backend_factory()
+            in_name = _find_port(mido, 'get_input_names', self.port_name)
+            out_name = _find_port(mido, 'get_output_names', self.port_name)
             with contextlib.ExitStack() as stack:
                 try:
-                    inport = stack.enter_context(mido.open_input(self.port_name))
-                    outport = stack.enter_context(mido.open_output(self.port_name, autoreset=False))
+                    inport = stack.enter_context(mido.open_input(in_name))
+                    outport = stack.enter_context(mido.open_output(out_name, autoreset=False))
                 except (OSError, IOError) as err:
                     raise DeviceError(
-                        f'G6 not found ({self.port_name!r}): is it powered on and connected via USB? Nothing sent.'
+                        f'G6 not found ({self.port_name!r}): is it powered on and connected via USB? On Windows, close '
+                        'Guitar Lab and the web app: only one program at a time can use the port. Nothing sent.'
                     ) from err
                 yield Conversation(inport, outport, mido)
         finally:

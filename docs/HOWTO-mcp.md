@@ -18,8 +18,9 @@ For the full list of tools and safety rules see [`mcp-server/README.md`](../mcp-
 ## What you need
 
 - A Zoom G6 with **firmware 2.00** (the only version tested), connected over USB and switched on.
-- **Python 3.10 or newer** (3.10–3.12 is simplest: with 3.13+ the MIDI library is compiled during the install, which
-  needs Apple's command line tools, `xcode-select --install`). Check in a terminal with `python3 --version`.
+- **Python 3.10, 3.11 or 3.12** (the MIDI library has no ready-built packages for newer versions yet). Check in a
+  terminal with `python3 --version`; if it shows 3.13 or later, install 3.12 (`brew install python@3.12`) and use
+  `python3.12` in the commands below, or take the quick way with uv above.
   The `python3` that comes with macOS is often **3.9**, which is too old: install a newer one from
   [python.org](https://www.python.org/downloads/) or with `brew install python`, then open a new Terminal window.
 - **Claude Desktop** (or Codex).
